@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "required": ["trigger", "reason", "source_session", "project_state_hash", "phase", "approved", "protected", "authorization", "open_risks", "next_action", "allowed_reads", "drop_context"],
+  "properties": {
+    "trigger": {"enum": ["phase_change", "goal_change", "version_conflict", "rule_violation", "repeated_violation", "context_compression", "unclear_resume"]},
+    "reason": {"type": "string", "minLength": 1},
+    "source_session": {"type": "string", "minLength": 1},
+    "project_state_hash": {"type": "string", "minLength": 1},
+    "phase": {"enum": ["director", "edit", "revision", "review", "done"]},
+    "approved": {"type": "array"}, "protected": {"type": "array"},
+    "authorization": {"type": "object"}, "open_risks": {"type": "array"},
+    "next_action": {"type": "array", "minItems": 1},
+    "allowed_reads": {"type": "array", "minItems": 1},
+    "drop_context": {"type": "array", "minItems": 1}
+  }
+}

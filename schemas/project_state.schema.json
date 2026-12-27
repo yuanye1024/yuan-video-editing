@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": ["phase", "version", "approved", "protected", "authorization", "open_risks", "next_action"],
+  "properties": {
+    "phase": {"enum": ["director", "edit", "revision", "review", "done"]},
+    "version": {"type": "string", "minLength": 1},
+    "approved": {"type": "array"},
+    "protected": {"type": "array"},
+    "authorization": {"type": "object", "required": ["editable", "forbidden"]},
+    "open_risks": {"type": "array"},
+    "next_action": {"type": "array", "minItems": 1}
+  }
+}

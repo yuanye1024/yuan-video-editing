@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "required": ["issue", "cause", "scope", "evidence", "destination", "status"],
+  "properties": {
+    "issue": {"type": "string"},
+    "cause": {"enum": ["not_read", "not_executed", "overwritten", "wrong_version", "tool_gap", "rule_conflict", "unknown"]},
+    "scope": {"enum": ["project", "stage", "cross_project"]},
+    "evidence": {"type": "array", "minItems": 1},
+    "destination": {"enum": ["project_state", "stage_card", "orchestrator", "history", "discard"]},
+    "status": {"enum": ["proposed", "verified", "rejected"]}
+  }
+}

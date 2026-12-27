@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Visual self-review record",
+  "type": "object",
+  "required": ["review_version", "project_version", "video_sha256", "review_scope", "ranges", "passes"],
+  "properties": {
+    "review_version": {"type": "string"},
+    "project_version": {"type": "string"},
+    "video_sha256": {"type": "string"},
+    "review_scope": {
+      "type": "object",
+      "required": ["items_total", "pass", "fail", "pending"],
+      "properties": {
+        "items_total": {"type": "integer", "minimum": 1},
+        "pass": {"type": "integer", "minimum": 0},
+        "fail": {"type": "integer", "minimum": 0},
+        "pending": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ranges": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "if": {"properties": {"match": {"const": "pass"}}},
+        "then": {"properties": {"silent_description": {"minLength": 1}}},
+        "required": ["id", "start", "end", "silent_description", "expected", "observed", "match", "evidence", "issues"],
+        "properties": {
+          "id": {"type": "string"},
+          "start": {"type": "number", "minimum": 0},
+          "end": {"type": "number", "exclusiveMinimum": 0},
+          "silent_description": {"type": "string"},
+          "detail_evidence": {"type": "string"},
+          "required_state": {"enum": ["input", "processing", "output"]},
+          "observed_state": {"enum": ["input", "processing", "output", "unknown"]},
+          "expected": {"type": "string"},
+          "observed": {
+            "type": "object",
+            "required": ["object", "action", "result"],
+            "properties": {
+              "object": {"type": "string"},
+              "action": {"type": "string"},
+              "result": {"type": "string"}
+            }
+          },
+          "match": {"enum": ["pass", "fail", "pending"]},
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["start", "end", "source", "continuous"],
+              "properties": {
+                "start": {"type": "number", "minimum": 0},
+                "end": {"type": "number", "exclusiveMinimum": 0},
+                "source": {"type": "string", "minLength": 1},
+                "continuous": {"type": "boolean"}
+              }
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["code", "status", "evidence"],
+              "properties": {
+                "code": {"type": "string", "minLength": 1},
+                "status": {"enum": ["pass", "fail", "pending"]},
+                "evidence": {"type": "string", "minLength": 1}
+              }
+            }
+          }
+        }
+      }
+    },
+    "passes": {
+      "type": "object",
+      "required": ["silent", "voice", "playback", "technical"],
+      "properties": {
+        "silent": {"$ref": "#/$defs/pass"},
+        "voice": {"$ref": "#/$defs/pass"},
+        "playback": {"$ref": "#/$defs/playback"},
+        "technical": {"$ref": "#/$defs/pass"}
+      }
+    },
+    "summary": {"type": "object"},
+    "calibration": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["outcome", "tag", "evidence"],
+        "properties": {
+          "outcome": {"enum": ["FN", "FP", "TP"]},
+          "tag": {"type": "string"},
+          "evidence": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pass": {
+      "type": "object",
+      "required": ["status", "evidence"],
+      "properties": {
+        "status": {"enum": ["pass", "fail", "pending"]},
+        "evidence": {"type": "string"}
+      }
+    },
+    "playback": {
+      "allOf": [
+        {"$ref": "#/$defs/pass"},
+        {"type": "object", "required": ["audio_verified"], "properties": {"audio_verified": {"type": "boolean"}}}
+      ]
+    }
+  }
+}

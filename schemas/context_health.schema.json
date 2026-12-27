@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "required": ["phase", "version", "state_integrity", "instruction_adherence", "evidence_grounding", "version_consistency", "recovery_clarity", "hard_triggers", "completed", "pending", "next_action", "evidence", "context_risk", "blockers"],
+  "properties": {
+    "phase": {"type": "string"}, "version": {"type": "string"},
+    "state_integrity": {"type": "integer", "minimum": 0, "maximum": 2},
+    "instruction_adherence": {"type": "integer", "minimum": 0, "maximum": 2},
+    "evidence_grounding": {"type": "integer", "minimum": 0, "maximum": 2},
+    "version_consistency": {"type": "integer", "minimum": 0, "maximum": 2},
+    "recovery_clarity": {"type": "integer", "minimum": 0, "maximum": 2},
+    "hard_triggers": {"type": "array"}, "completed": {"type": "array"}, "pending": {"type": "array"}, "context_risk": {"type": "array"}, "blockers": {"type": "array"},
+    "next_action": {"type": "string", "minLength": 1}, "evidence": {"type": "object"}
+  }
+}
