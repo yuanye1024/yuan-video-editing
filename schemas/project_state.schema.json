@@ -2,12 +2,22 @@
   "type": "object",
   "required": ["phase", "version", "approved", "protected", "authorization", "open_risks", "next_action"],
   "properties": {
-    "phase": {"enum": ["director", "edit", "revision", "review", "done"]},
+    "phase": {"enum": ["director", "edit", "revision", "review", "evolve", "done"]},
     "version": {"type": "string", "minLength": 1},
     "approved": {"type": "array"},
     "protected": {"type": "array"},
     "authorization": {"type": "object", "required": ["editable", "forbidden"]},
     "open_risks": {"type": "array"},
-    "next_action": {"type": "array", "minItems": 1}
+    "next_action": {"type": "array", "minItems": 1},
+    "gates": {
+      "type": "object",
+      "properties": {
+        "style_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
+        "storyboard_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
+        "keyframe_sample_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
+        "opening_sample_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "range": {"type": "string"}, "artifact": {"type": "string"}}}
+      }
+    },
+    "eye_contact_audit": {"type": "object"}
   }
 }

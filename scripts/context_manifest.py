@@ -10,6 +10,7 @@ PHASES = {
     "motion": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/edit.md"],
     "revision": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/revision.md"],
     "acceptance": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/review.md"],
+    "evolve": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/evolve.md"],
 }
 
 def build(phase, project_state=None):

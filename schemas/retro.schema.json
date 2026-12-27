@@ -2,11 +2,17 @@
   "type": "object",
   "required": ["issue", "cause", "scope", "evidence", "destination", "status"],
   "properties": {
-    "issue": {"type": "string"},
+    "issue": {"type": "string", "minLength": 1},
+    "trigger": {"enum": ["edit_dissatisfaction", "sample_breakdown", "delivery_retro"]},
     "cause": {"enum": ["not_read", "not_executed", "overwritten", "wrong_version", "tool_gap", "rule_conflict", "unknown"]},
+    "root_cause": {"enum": ["execution_miss", "new_thinking_dimension", "concrete_pattern_asset", "engineering_guard_or_material", "one_off_or_scaffold"]},
+    "target_role": {"enum": ["yuan-director", "yuan-video-editing", "yuan-visual-library", "yuan-scriptwriting", "harness_script", "project_state_or_07"]},
+    "absorption_action": {"enum": ["promote_to_machine_check", "add_card_slot", "fix_manifest_read_path", "merge_into_existing_clause", "store_as_library_asset", "update_material_pool", "update_learning_ledger", "retire_scaffold", "keep_in_case"]},
+    "target_file": {"type": "string"},
+    "retired_rule": {"type": "string"},
     "scope": {"enum": ["project", "stage", "cross_project"]},
     "evidence": {"type": "array", "minItems": 1},
-    "destination": {"enum": ["project_state", "stage_card", "orchestrator", "history", "discard"]},
+    "destination": {"enum": ["project_state", "stage_card", "orchestrator", "history", "discard", "director_skill", "visual_library", "scriptwriting_skill", "machine_gate"]},
     "status": {"enum": ["proposed", "verified", "rejected"]}
   }
 }

@@ -93,7 +93,8 @@ class CardTests(unittest.TestCase):
         for phrase in ('防枷锁原则', '前 5 秒最强画面钩子', '粗剪结构与节奏建议', '声音与音乐的导演意图', '一次同交', '不代替 yuan'):
             self.assertIn(phrase, standalone)
         self.assertIn('职责分工', skill_root)
-        self.assertIn('跨 Skill 分流表', skill_root)
+        self.assertIn('进化路由卡', skill_root)
+        self.assertIn('cards/evolve.md', skill_root)
         self.assertIn('跨 Skill 沉淀分流', entrypoint)
         self.assertIn('模型脚手架', entrypoint)
         self.assertIn('承接导演粗剪建议', rough)
