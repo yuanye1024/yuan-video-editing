@@ -1,4 +1,4 @@
 interface:
   display_name: "yuan 口播导演"
-  short_description: "从口播语义、情绪与真实素材出发，设计观众能看懂的逐镜画面"
-  default_prompt: "用 $yuan-director 把这段口播设计成分镜，指出在哪个词让观众看到什么变化。"
+  short_description: "设计前 5 秒强钩子、全片节奏与创意母题、粗剪与声音意图及逐镜分镜"
+  default_prompt: "用 $yuan-director 输出整期导演总纲（含前 5 秒钩子、粗剪与节奏/声音意图）与逐镜分镜。"

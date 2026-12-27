@@ -79,3 +79,23 @@ class CardTests(unittest.TestCase):
         self.assertIn('不补加无依据的完成提示', standalone)
         self.assertLess(len(director), 900)
         self.assertLess(len(edit), 600)
+
+    def test_three_skills_boundaries_and_anti_shackle_rules(self):
+        director_card = (ROOT / 'cards/director.md').read_text()
+        standalone = (ROOT / 'yuan-director/SKILL.md').read_text()
+        skill_root = (ROOT / 'SKILL.md').read_text()
+        entrypoint = (ROOT / 'references/00-执行入口.md').read_text()
+        rough = (ROOT / 'references/01-粗剪规则.md').read_text()
+        fine = (ROOT / 'references/02-精剪与剪辑规则.md').read_text()
+        styles = (ROOT / 'references/04-风格库外链索引.md').read_text()
+        for phrase in ('前 5 秒最强画面钩子', '粗剪建议', '声音情绪/留白意图', '不写死套路', '优先原创', '由 yuan 亲审'):
+            self.assertIn(phrase, director_card)
+        for phrase in ('防枷锁原则', '前 5 秒最强画面钩子', '粗剪结构与节奏建议', '声音与音乐的导演意图', '一次同交', '不代替 yuan'):
+            self.assertIn(phrase, standalone)
+        self.assertIn('职责分工', skill_root)
+        self.assertIn('跨 Skill 分流表', skill_root)
+        self.assertIn('跨 Skill 沉淀分流', entrypoint)
+        self.assertIn('模型脚手架', entrypoint)
+        self.assertIn('承接导演粗剪建议', rough)
+        self.assertIn('Botanica_v5.zip', fine)
+        self.assertIn('light-editorial/kit/README.md', styles)
