@@ -46,13 +46,23 @@ def decide(receipt, checks=None):
         triggers.add("readback_conflict")
     if checks.get("repeated_rule_violation") is True:
         triggers.add("repeated_rule_violation")
+    changing_phase = any(src.get("next_phase", receipt["phase"]) != receipt["phase"]
+                         for src in (receipt, checks))
+    if checks.get("plan_basis_match") is False:
+        triggers.add("goal_change")
     unknown = sorted(triggers - TRIGGERS)
     if unknown:
         return {"action": "blocked", "error": f"unknown hard triggers: {unknown}", "hard_triggers": sorted(triggers)}
     if triggers:
         return {"action": "restart", "hard_triggers": sorted(triggers), "version": receipt["version"], "phase": receipt["phase"]}
-    if receipt["blockers"] or checks.get("revision_result") == "pending" or checks.get("review_result") in {"pending", "fail"}:
+    if receipt["action"] == "restart":
+        return {"action": "restart", "hard_triggers": ["unclear_resume"]}
+    if (receipt["action"] == "blocked" or receipt["blockers"]
+            or checks.get("revision_result") in {"pending", "blocked"}
+            or checks.get("review_result") in {"pending", "fail", "blocked", "context_violation"}):
         return {"action": "blocked", "hard_triggers": [], "version": receipt["version"], "phase": receipt["phase"]}
+    if changing_phase:
+        return {"action": "restart", "hard_triggers": ["phase_change"], "version": receipt["version"], "phase": receipt["phase"]}
     if not receipt["evidence_refs"] and not receipt["pending"]:
         return {"action": "blocked", "error": "continue requires evidence_refs or pending", "hard_triggers": []}
     return {"action": "continue", "hard_triggers": [], "version": receipt["version"], "phase": receipt["phase"]}
@@ -67,4 +77,4 @@ if __name__ == "__main__":
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         result = {"action": "blocked", "error": str(exc), "hard_triggers": []}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    raise SystemExit(0)
+    raise SystemExit({"continue": 0, "blocked": 1, "restart": 2}[result["action"]])

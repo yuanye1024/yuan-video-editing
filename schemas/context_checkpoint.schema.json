@@ -3,7 +3,8 @@
   "required": ["version", "phase", "action", "state_ref", "evidence_refs", "pending", "blockers", "hard_triggers", "next_action"],
   "properties": {
     "version": {"type": "string", "minLength": 1},
-    "phase": {"enum": ["rough", "director", "motion", "edit", "revision", "review", "done"]},
+    "next_phase": {"enum": ["acceptance", "creative_review", "director", "done", "edit", "engineering", "evolve", "motion", "motion_design", "review", "revision", "rough"]},
+    "phase": {"enum": ["acceptance", "creative_review", "director", "done", "edit", "engineering", "evolve", "motion", "motion_design", "review", "revision", "rough"]},
     "action": {"enum": ["continue", "blocked", "restart"]},
     "state_ref": {"type": "string", "minLength": 1},
     "evidence_refs": {"type": "array", "items": {"type": "string"}},

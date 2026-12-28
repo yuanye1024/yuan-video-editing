@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["review_version", "project_version", "video_sha256", "resume_sha256", "blind_sha256", "loaded_files", "checks", "ranges", "status"],
+  "properties": {
+    "review_version": {"const": "creative-v1"},
+    "project_version": {"type": "string", "minLength": 1},
+    "video_sha256": {"$ref": "#/$defs/hash"},
+    "resume_sha256": {"$ref": "#/$defs/hash"},
+    "blind_sha256": {"$ref": "#/$defs/hash"},
+    "loaded_files": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "checks": {
+      "type": "object",
+      "required": ["narrative", "silent_visual", "source_evidence", "repetition", "playback"],
+      "properties": {
+        "narrative": {"$ref": "#/$defs/check"},
+        "silent_visual": {"$ref": "#/$defs/check"},
+        "source_evidence": {"$ref": "#/$defs/check"},
+        "repetition": {"$ref": "#/$defs/check"},
+        "playback": {
+          "$ref": "#/$defs/check",
+          "required": ["continuous", "speed"],
+          "properties": {
+            "continuous": {"type": "boolean"},
+            "speed": {"type": ["number", "null"]}
+          },
+          "if": {"properties": {"status": {"const": "pass"}}},
+          "then": {"properties": {"continuous": {"const": true}, "speed": {"const": 1}}}
+        }
+      }
+    },
+    "ranges": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "start", "end", "expected", "observed", "evidence", "status"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "start": {"type": "number", "minimum": 0},
+          "end": {"type": "number", "exclusiveMinimum": 0},
+          "expected": {"type": "string", "minLength": 1},
+          "observed": {"type": "string", "minLength": 1},
+          "evidence": {"type": "string"},
+          "status": {"enum": ["pass", "fail", "pending"]}
+        }
+      }
+    },
+    "status": {"enum": ["pass", "fail", "pending"]}
+  },
+  "if": {"properties": {"status": {"const": "pass"}}},
+  "then": {
+    "properties": {
+      "loaded_files": {"minItems": 1},
+      "checks": {"additionalProperties": {"$ref": "#/$defs/passed"}},
+      "ranges": {"items": {"$ref": "#/$defs/passed"}}
+    }
+  },
+  "$defs": {
+    "passed": {"properties": {"status": {"const": "pass"}, "evidence": {"minLength": 1}}},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "check": {
+      "type": "object",
+      "required": ["status", "evidence"],
+      "properties": {
+        "status": {"enum": ["pass", "fail", "pending"]},
+        "evidence": {"type": "string"}
+      }
+    }
+  }
+}

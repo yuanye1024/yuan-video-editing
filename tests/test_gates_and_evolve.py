@@ -8,6 +8,8 @@ import unittest
 import wave
 from pathlib import Path
 
+from tests.creative_fixtures import make_project, screen
+
 ROOT = Path(__file__).parents[1]
 SCRIPTS = ROOT / "scripts"
 
@@ -161,7 +163,6 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
                 "style_confirmed": {"confirmed": True, "evidence": "yuan: 用浅色杂志风", "artifact": "style:light-editorial"},
                 "storyboard_confirmed": {"confirmed": True, "evidence": "yuan: 分镜过", "artifact": "STORYBOARD.md"},
                 "keyframe_sample_confirmed": {"confirmed": True, "evidence": "yuan: 定样确认", "artifact": "board_v1.html"},
-                "creative_review_confirmed": {"confirmed": True, "evidence": "yuan: 去字反证与原速审片通过", "artifact": "creative_review_v1.json"},
             },
         }
 
@@ -169,6 +170,7 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "state.json"
             state = self._base_state()
+            make_project(p, state)
             state["gates"]["creative_review_confirmed"] = {"confirmed": False, "evidence": "", "artifact": ""}
             p.write_text(json.dumps(state, ensure_ascii=False))
             # Creative review is a separate gate from technical keyframe confirmation.
@@ -177,6 +179,13 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
             self.assertEqual(json.loads(r1.stdout)["missing_gates"][0]["gate"], "creative_review_confirmed")
             state["gates"]["creative_review_confirmed"] = {"confirmed": True, "evidence": "yuan: 去字反证通过", "artifact": "creative_review_v1.json"}
             p.write_text(json.dumps(state, ensure_ascii=False))
+            forged = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p)],
+                                    capture_output=True, text=True)
+            self.assertEqual(forged.returncode, 1)
+            self.assertIn("creative_review_confirmed", forged.stdout)
+            state["gates"].pop("creative_review_confirmed")
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            screen(p)
             r1b = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"], capture_output=True, text=True)
             self.assertEqual(r1b.returncode, 0, r1b.stdout + r1b.stderr)
             # Full expansion blocks without opening_sample_confirmed
@@ -199,6 +208,7 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "state.json"
             state = self._base_state()
+            make_project(p, state)
             state["creative_replan_required"] = True
             p.write_text(json.dumps(state, ensure_ascii=False))
             blocked = subprocess.run(
@@ -212,9 +222,11 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
             state["gates"]["creative_replan_confirmed"] = {
                 "confirmed": True,
                 "evidence": "yuan: 风格变化后重新确认导演方案",
-                "artifact": "director_plan_v2.json",
+                "artifact": "plan.json",
+                "basis": state["plan_basis"],
             }
             p.write_text(json.dumps(state, ensure_ascii=False))
+            screen(p)
             passed = subprocess.run(
                 [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
                 capture_output=True, text=True,
@@ -225,6 +237,7 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "state.json"
             state = self._base_state()
+            make_project(p, state)
             state["source_gaps"] = ["S03: missing real marketing-cost evidence"]
             p.write_text(json.dumps(state, ensure_ascii=False))
             blocked = subprocess.run(
@@ -239,8 +252,10 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
                 "confirmed": True,
                 "evidence": "yuan: 已补真实对比素材",
                 "artifact": "source_manifest_v2.json",
+                "basis": state["source_gaps"],
             }
             p.write_text(json.dumps(state, ensure_ascii=False))
+            screen(p)
             passed = subprocess.run(
                 [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
                 capture_output=True, text=True,
@@ -308,6 +323,7 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         motion = "\n".join(x["path"] for x in build("motion_design")["modules"])
         engineering = "\n".join(x["path"] for x in build("engineering")["modules"])
         self.assertIn("cards/motion_design.md", motion)
-        self.assertIn("cards/director.md", motion)
+        self.assertNotIn("cards/director.md", motion)
+        self.assertNotIn("scripts/README.md", engineering)
         self.assertIn("cards/edit.md", engineering)
         self.assertNotIn("cards/motion_design.md", engineering)

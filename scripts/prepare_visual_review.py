@@ -8,9 +8,6 @@ import subprocess
 from fractions import Fraction
 from pathlib import Path
 
-import numpy as np
-from PIL import Image, ImageDraw
-
 
 RISK = re.compile(r'实操|录屏|点击|按下|打开|拖动|滑动|滚动|输入|上传|选择|提交|生成|输出|出现|变化|切换|对比|前后|结果|显示|加载|完成|按钮|标注|圈|框|箭头|文字|读屏|截图|速查|转场|遮挡|移动|翻转|替换|拖拽|把.{1,14}(?:到|成|进|出|放)|'
                   r'click|drag|scroll|input|output|button|overlay|loading', re.I)
@@ -53,7 +50,7 @@ def plan_ranges(shots, captions, fps, first, stop):
         cues.append((start, end, c['text']))
     rows, ids, cursor = [], set(), first
     for shot in shots:
-        key = shot['id']
+        key = shot.get('id', shot.get('shot'))
         if not isinstance(key, str) or not key.strip() or key in ids:
             raise ValueError('Invalid or duplicate id')
         ids.add(key)
@@ -116,6 +113,7 @@ def probe(movie):
 
 
 def decode(movie, vf, w, h, count):
+    from PIL import Image
     cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-noautorotate', '-i', str(movie),
            '-map', '0:v:0', '-vf', vf, '-fps_mode', 'passthrough', '-frames:v', str(count),
            '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
@@ -131,6 +129,7 @@ def decode(movie, vf, w, h, count):
 
 def scan(movie, rows, w, h, mask):
     """One low-resolution pass. Rank changes by the strongest local block per cue."""
+    import numpy as np
     first, stop = rows[0]['start_frame'], rows[-1]['end_frame']
     stream = decode(movie, f"trim=start_frame={first}:end_frame={stop},scale=160:120",
                     160, 120, stop-first)
@@ -178,6 +177,7 @@ def scan(movie, rows, w, h, mask):
 
 
 def sheet(images, path, cols):
+    from PIL import Image, ImageDraw
     w, h = images[0][1].size
     cols = min(cols, len(images))
     canvas = Image.new('RGB', (cols*w, math.ceil(len(images)/cols)*(h+18)))
@@ -260,6 +260,10 @@ def prepare(movie, plan, version, out, frames=None, mask=None):
     scan(movie, rows, w, h, mask)
     out.mkdir()
     render(movie, rows, out, w, h, mask)
+    manifest['image_sha256'] = {
+        row[name]: hashlib.sha256((out / row[name]).read_bytes()).hexdigest()
+        for row in rows for name in ('sheet', 'detail', 'crop') if name in row
+    }
     if movie.stat().st_mtime_ns != stat.st_mtime_ns or movie.stat().st_ino != stat.st_ino:
         raise ValueError('Movie changed during extraction')
     for name, obj in [('manifest', manifest), ('review_record', draft(manifest))]:

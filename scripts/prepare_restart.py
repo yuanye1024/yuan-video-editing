@@ -2,12 +2,20 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 try:
     from .validate_state import validate_state
 except ImportError:
     from validate_state import validate_state
+
+
+def runtime_id():
+    value = os.environ.get("CODEX_SESSION_ID", "").strip()
+    if not value:
+        return None
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def build(state_path, trigger, reason, source_session, next_actions, allowed_reads,
@@ -17,6 +25,8 @@ def build(state_path, trigger, reason, source_session, next_actions, allowed_rea
     validate_state(state)
     if not next_actions or not allowed_reads:
         raise ValueError("next_actions and allowed_reads are required")
+    if next_phase == "creative_review" and not runtime_id():
+        raise ValueError("source runtime session is unavailable")
     if not drop_context:
         drop_context = ["prior conversation history", "unneeded tool output"]
     record = {
@@ -24,6 +34,7 @@ def build(state_path, trigger, reason, source_session, next_actions, allowed_rea
         "trigger": trigger,
         "reason": reason,
         "source_session": source_session,
+        "source_runtime_session": runtime_id(),
         "project_state_hash": hashlib.sha256(state_path.read_bytes()).hexdigest(),
         "version": state["version"],
         "phase": state["phase"],

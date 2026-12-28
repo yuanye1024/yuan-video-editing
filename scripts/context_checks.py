@@ -21,6 +21,8 @@ def collect(state=None, revision=None, review=None, extra=None):
             checks["unauthorized_change"] = True
     if review is not None:
         checks["review_result"] = _result(review)
+        if any(gate.get("gate") == "plan_basis" for gate in review.get("missing_gates", [])):
+            checks["plan_basis_match"] = False
         if review.get("snapshot_match") is False or review.get("version_match") is False:
             checks["version_match"] = False
     return checks

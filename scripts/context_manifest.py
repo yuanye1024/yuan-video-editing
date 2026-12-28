@@ -4,21 +4,27 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+HEALTH = "cards/context_health.md"
 PHASES = {
-    "rough": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "references/01-粗剪规则.md"],
-    "director": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/director.md", "cards/evidence_retrieval.md"],
-    "motion": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/motion_design.md", "cards/director.md"],
-    "motion_design": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/motion_design.md", "cards/director.md"],
-    "engineering": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/edit.md", "scripts/README.md"],
-    "revision": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/revision.md"],
-    "acceptance": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/review.md"],
-    "evolve": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/evolve.md"],
+    "bootstrap": ["SKILL.md", "references/00-执行入口.md"],
+    "rough": [HEALTH, "references/01-粗剪规则.md"],
+    "director": [HEALTH, "cards/director.md", "cards/evidence_retrieval.md"],
+    "motion_design": [HEALTH, "cards/motion_design.md"],
+    "engineering": [HEALTH, "cards/edit.md"],
+    "revision": [HEALTH, "cards/revision.md"],
+    "creative_review": ["cards/creative_review.md"],
+    "acceptance": [HEALTH, "cards/review.md"],
+    "evolve": [HEALTH, "cards/evolve.md"],
 }
+for alias, phase in {"motion": "motion_design", "edit": "engineering", "review": "acceptance"}.items():
+    PHASES[alias] = PHASES[phase]
 
 def build(phase, project_state=None):
     if phase not in PHASES:
         raise ValueError(f"unknown phase {phase}")
     paths = [ROOT / p for p in PHASES[phase]]
+    if project_state and phase == "creative_review":
+        raise ValueError("creative review receives a blind sheet, not project state")
     if project_state:
         state = Path(project_state).resolve()
         if not state.is_file():

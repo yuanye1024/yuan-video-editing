@@ -1,17 +1,12 @@
-# Context Restart · 交接与干净重启
-
-上下文污染、版本不明、保护项丢失、越权修改、重复漏规则、用户改变整期目标或跨阶段切换时，停止批量操作，保存状态并开启 fresh-context。缺素材或工具故障只阻塞，不重启。增加阶段卡本身不会清空当前聊天，必须真正触发 fresh-context。
+# 阶段交接与 fresh-context
 
 ## 状态落盘
-
-每个阶段边界和重要返修后更新 `project_state.json`。这叫状态落盘，不代表当前 Harness 已删除旧聊天。不要把“写了状态”当成“上下文已清洁”。用 `scripts/prepare_restart.py` 生成带状态哈希的 `restart_record.json`。
+阶段切换、目标变更、版本冲突、保护项丢失、越权、重复漏规则或回读矛盾时，停止批量操作，保存 `project_state.json`。缺素材、工具或决定时先阻塞。写状态、生成交接包和收到重启请求都不能证明上下文已切换。
 
 ## 交接包
-
-`restart_record.json` 只保留 `trigger`、`reason`、`source_session`、`project_state_hash`、`phase`、`approved`、`protected`、`authorization`、`open_risks`、`next_action`、`allowed_reads` 和 `drop_context`。不复制完整聊天、旧分析、否决方案或重复工具输出。
+普通切换运行 `prepare_restart.py` 和 `check_restart.py`，新会话用 `accept_restart.py accept RESTART STATE RESUME` 接收。工程或返修转独立审片，运行 `python3 scripts/check_creative_review.py prepare STATE`，由脚本限定可读范围，使用新的审片目录。交接只传本轮任务、入口路径和命令。不要附上聊天、方案或排错结果。
 
 ## 恢复顺序
+助手负责在 T3 当前线程以 `t3_thread_send` 的 `freshContext=true` 排队启动，确认已入队后结束旧轮，不要求 yuan 新建会话。普通阶段核验版本、授权、保护项和读取清单。独立审片使用 prepare 返回的 handoff 参数，只补当前 threadId，按卡先盲看。脚本读取运行时标识并核对接收。标识缺失或未变化时保持阻塞，不能手填 ID 或用线程名替代。审片失败时返回具体问题，按新版本重新交接。
 
-**触发责任属于助手，不要求 yuan 手动创建。** 交接包通过 `scripts/check_restart.py` 后，助手在 T3 Code 中对当前线程调用 `t3_thread_send` 的 `freshContext=true`，并把项目路径、交接包路径、状态路径和 `next_action` 放进新上下文的首条消息。这个动作清空当前模型上下文但保留同一线程和工作区。只有项目或目标需要独立讨论时，才由 yuan 或助手新建顶层线程。
-
-新上下文先读交接包和项目状态，校验哈希、版本、保护项、授权范围和下一步，再按 `allowed_reads` 读取当前阶段卡与风险证据。任一不一致就 `blocked`，不能继续制作。跨阶段重启是计划内动作，故障重启必须记录触发器和失败证据。
+脚本负责阻断未隔离的放行，不能从 Python 调用 T3 或证明模型真的没有历史记忆。会话变化是隔离信号，实际读了什么还需核对读取记录。

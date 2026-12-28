@@ -35,11 +35,11 @@ python3 scripts/check_review.py diff.json media.json review.json > summary.json
 {"snapshot":"…","video":"…","project":{"result":"pending","evidence":""},"technical":{"result":"pending","evidence":""},"creative":{"result":"pending","evidence":""},"playback":{"result":"pending","evidence":""}}
 ```
 
-本地回归用 `python3 -B -m unittest discover -s tests`。
+本地回归需要 ffmpeg、ffprobe、numpy、Pillow 和 jsonschema。依赖齐全用 `python3 -B -m unittest discover -s tests`，也可用 `uv run --no-project --with pillow --with numpy --with jsonschema python -B -m unittest discover -s tests`。
 
 ## 视觉自审记录
 
-按 [验收卡](../cards/review.md) 使用。准备脚本需要 ffmpeg、ffprobe、Python 的 numpy 和 Pillow。只读零起点、恒定帧率成片，写入新目录。
+按 [验收卡](../cards/review.md) 使用。准备脚本需要 ffmpeg、ffprobe、Python 的 numpy 和 Pillow。只读零起点、恒定帧率成片，写入新目录。工程生成清单后先走[独立创意审片](#独立创意审片)，封存后再进入带声验收。单项检查通过只代表该项。
 
 ```sh
 python3 scripts/prepare_visual_review.py movie.mp4 plan.json v3 review_v3 --srt voice.srt
@@ -68,7 +68,7 @@ python3 -B scripts/snapshot_jianying.py path/to/draft_content.json > before.json
 
 ## 上下文读取记录
 
-用阶段白名单记录本轮实际允许读取的规则。输出的字符量用于比较上下文成本，不能直接等同模型 Token。项目状态必须另列，不能把历史聊天全文当状态。
+首次接手单列 bootstrap。各阶段只列本轮默认规则，专项按风险补读。核对实际 loaded_files 用 check_context.py，对照读取清单的缺项与越界。独立审片不能加 --project-state，脚本自己核对状态。输出的字符量用于比较上下文成本，不能直接等同模型 Token。项目状态必须另列，不能把历史聊天全文当状态。
 
 ```sh
 python3 scripts/context_manifest.py director --project-state /abs/path/PROJECT_STATE.md > context_director.json
@@ -97,7 +97,7 @@ python3 scripts/context_manifest.py acceptance --project-state /abs/path/PROJECT
 
 长会话实验区分当前会话继续、生产阻塞和 fresh-context 重启。发现规则漏执行、版本冲突或阶段切换时，按 `cards/context_restart.md` 生成交接包。`check_restart.py` 会核对项目状态哈希，哈希不一致时阻止恢复。实验记录长会话和重启会话的恢复准确度、漏项、人工纠正和上下文读取量，不能只比较文件字符数。
 
-阶段边界生成交接包后，由助手触发当前线程的 fresh-context。仓库脚本负责生成和校验交接包，不能自行调用 T3 Code 创建会话。
+阶段边界生成交接包后，由助手触发当前线程的 fresh-context。独立审片改用下方专用入口，跳过通用交接命令。仓库脚本负责生成和校验交接包，不能自行调用 T3 Code 创建会话。
 
 ```sh
 python3 scripts/prepare_restart.py project_state.json restart_record.json \
@@ -110,11 +110,31 @@ python3 scripts/prepare_restart.py project_state.json restart_record.json \
   --allowed-read project_state.json \
   --next-phase edit
 python3 scripts/check_restart.py restart_record.json project_state.json
+# 由助手在新会话接收，resume.json 选未用过的路径
+python3 scripts/accept_restart.py accept restart_record.json project_state.json resume.json
 ```
 
 ## 跨 Harness 上下文健康度
 
 运行时用 `cards/context_health.md` 输出短检查点，再运行 `context_checks.py` 汇总状态、返修和验收报告，最后由 `context_gate.py` 决定 `continue`、`blocked` 或 `restart`。五项 `score_context.py` 只用于离线实验和复盘，不放进制作常驻上下文。硬触发器直接要求 fresh-context。provider usage、上下文长度和缓存数据单独记录，只用于成本比较。
+
+## 独立创意审片
+
+工程在状态文件中设置下列字段。相对路径以状态文件所在目录为准，每次交接选择新目录。导演计划保留同版 version、plan_basis、shots（id 或 shot、intent）。style 等于 style_confirmed.artifact。项目条件变化时更新状态，旧计划保留原依据，重新判断后再交新计划。
+
+```json
+{
+  "director_plan": "director_plan.json",
+  "plan_basis": {"style": "style-v2", "rhythm": "允许章节留白", "sources": "素材清单-v3", "narrative": "见闻引出痛点"},
+  "creative_review": {"kind": "sample", "video": "sample.mp4", "manifest": "pack/manifest.json", "bundle": "review-01"}
+}
+```
+
+1. 运行 `python3 scripts/validate_state.py gate STATE --target sample` 查风格、方案前提及素材。仅试样时沿用当前授权，分镜和定样确认在批量前核验。重导和缺口确认分别用 creative_replan_confirmed 和 source_gap_resolved，依据绑定当次状态。旧版先补真实依据。
+2. 工程用 prepare_visual_review.py 对本轮独立导出的整段视频生成清单，旧清单缺 image_sha256 时在新目录重新取图。运行 `python3 scripts/check_creative_review.py prepare STATE`。助手给返回的 handoff 补当前 threadId，用 t3_thread_send 排队发起同线程 fresh-context。新会话只接收脚本、状态路径和创意审片卡，禁止附排错记录或提前告知意图。
+3. 新会话依次运行同一脚本的 `accept STATE`、`reveal STATE`、`seal STATE`。先填 blind.json 的 observed，再按 review.json 的实际意图填写同版证据。已锁定观察不覆盖。原速连续看完全段后填写 checks.playback 的 continuous=true、speed=1 与播放证据。任何失败或待查都不能放行。换片或重新交接使用新 bundle。
+4. 生产门禁直接核验凭证、媒体、镜头范围及报告，派生 creative_review_confirmed。手填通过无效。已有显式否决仍需解除。样片用于 batch_production 和 full_expansion，后者还需开头样片确认。定版改用 kind=final，对整片执行相同隔离流程并完成 manifest 同目录的 review_record.json，再跑 delivery。独立审片不替代技术验收、听审和 yuan 的最终决定。
+5. `verify STATE` 可单独核对。不同运行时会话和申报过的读取路径只提供流程证据。当前使用 CODEX_SESSION_ID，缺失或相同时拒收。工作区可写，凭证用于防漏步和误用旧版，不能对抗蓄意改写文件或环境。脚本不能验证审美、是否真正播放或是否偷偷读过历史。
 
 ## 硬红线机器门禁与进化路由校验
 
@@ -130,9 +150,11 @@ python3 scripts/check_subtitles.py --render subs.json --ref-srt voice.srt --clea
 # 3. 剪映正圆门禁：带 `roundCorner>=0.99` 的蒙版必须对应有效 `1:1` 素材或裁剪
 python3 scripts/snapshot_jianying.py draft_content.json
 
-# 4. 三未定、创意样片未确认禁开工 & 开头样片扩片门禁（缺原话出处、原件路径或去字反证记录直接返回 1 阻断）。若导演方案的风格、节奏、素材前提或叙事顺序发生变化，还必须通过 creative_replan_confirmed
+# 4. 样片前核验导演依据。状态标记 creative_replan_required 时核验重判确认。批量、扩片、定版分别查验同版审片凭证和对应确认
+python3 scripts/validate_state.py gate project_state.json --target sample
 python3 scripts/validate_state.py gate project_state.json --target batch_production
 python3 scripts/validate_state.py gate project_state.json --target full_expansion
+python3 scripts/validate_state.py gate project_state.json --target delivery
 
 # 5. 自我迭代进化路由校验（拦截对 execution_miss 盲目追加文字、拦截招式错塞进导演/剪辑）
 python3 scripts/validate_state.py retro retro.json
