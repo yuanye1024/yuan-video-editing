@@ -97,6 +97,21 @@ python3 scripts/context_manifest.py acceptance --project-state /abs/path/PROJECT
 
 长会话实验区分当前会话继续、生产阻塞和 fresh-context 重启。发现规则漏执行、版本冲突或阶段切换时，按 `cards/context_restart.md` 生成交接包。`check_restart.py` 会核对项目状态哈希，哈希不一致时阻止恢复。实验记录长会话和重启会话的恢复准确度、漏项、人工纠正和上下文读取量，不能只比较文件字符数。
 
+阶段边界生成交接包后，由助手触发当前线程的 fresh-context。仓库脚本负责生成和校验交接包，不能自行调用 T3 Code 创建会话。
+
+```sh
+python3 scripts/prepare_restart.py project_state.json restart_record.json \
+  --trigger phase_change \
+  --reason "导演方案已冻结，进入工程落地" \
+  --source-session current-thread \
+  --next-action "读取导演交接包" \
+  --allowed-read cards/context_restart.md \
+  --allowed-read cards/edit.md \
+  --allowed-read project_state.json \
+  --next-phase edit
+python3 scripts/check_restart.py restart_record.json project_state.json
+```
+
 ## 跨 Harness 上下文健康度
 
 运行时用 `cards/context_health.md` 输出短检查点，再运行 `context_checks.py` 汇总状态、返修和验收报告，最后由 `context_gate.py` 决定 `continue`、`blocked` 或 `restart`。五项 `score_context.py` 只用于离线实验和复盘，不放进制作常驻上下文。硬触发器直接要求 fresh-context。provider usage、上下文长度和缓存数据单独记录，只用于成本比较。

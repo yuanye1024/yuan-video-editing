@@ -2,6 +2,25 @@ import unittest
 from pathlib import Path
 from scripts.check_context import check
 class ContextTests(unittest.TestCase):
+    def test_prepare_restart_builds_hash_bound_fresh_context_handoff(self):
+        import json, subprocess, sys, tempfile
+        from scripts.prepare_restart import build
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / 'state.json'
+            state.write_text(json.dumps({
+                'phase': 'director', 'version': 'T100-v1', 'approved': [], 'protected': [],
+                'authorization': {'editable': [], 'forbidden': []}, 'open_risks': [],
+                'next_action': ['write plan'],
+            }))
+            record = build(state, 'phase_change', 'director plan frozen', 'thread-current',
+                           ['read handoff'], ['cards/edit.md'], [])
+            self.assertTrue(record['fresh_context_required'])
+            self.assertEqual(record['drop_context'], ['prior conversation history', 'unneeded tool output'])
+            handoff = Path(d) / 'restart.json'
+            handoff.write_text(json.dumps(record))
+            result = subprocess.run([sys.executable, 'scripts/check_restart.py', str(handoff), str(state)])
+            self.assertEqual(result.returncode, 0)
+
     def test_extra_file_is_violation(self):
         m={'modules':['/tmp/a.md'],'logical_modules':[]}
         self.assertEqual(check(m, {'loaded_files':['/tmp/a.md']})['result'], 'pass')
