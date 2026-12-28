@@ -204,8 +204,36 @@ def inspect_sfx_items(items, max_centroid_hz=4000.0, warn_centroid_hz=2600.0):
     return details, violations, warnings, pending
 
 
+def count_density_units(items, cluster_window_ms=250):
+    """Count audible action groups instead of blindly counting every layer."""
+    explicit = [x.get("event_group") for x in items if isinstance(x, dict)]
+    if any(group for group in explicit):
+        groups = {group for group in explicit if group}
+        ungrouped = sum(1 for group in explicit if not group)
+        return len(groups) + ungrouped
+    timed = []
+    untimed = 0
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("time"), (int, float)):
+            untimed += 1
+            continue
+        timed.append((item.get("shot") or "__all__", float(item["time"]), item))
+    timed.sort(key=lambda row: (row[0], row[1]))
+    count = 0
+    last_by_shot = {}
+    for shot, time_s, _ in timed:
+        previous = last_by_shot.get(shot)
+        if previous is None or (time_s - previous) * 1000.0 > cluster_window_ms:
+            count += 1
+        last_by_shot[shot] = time_s
+    return count + untimed
+
+
 def evaluate(media=None, sfx_manifest=None, sfx_files=None, max_centroid_hz=4000.0,
-             warn_centroid_hz=2600.0, max_true_peak=-1.0, max_density=14.0, max_per_shot=2):
+             warn_centroid_hz=2600.0, max_true_peak=-1.0, max_density=14.0, max_per_shot=2,
+             density_policy="warn", cluster_window_ms=250):
+    if density_policy not in {"warn", "fail"}:
+        raise ValueError("density_policy must be warn or fail")
     if not media and not sfx_manifest and not sfx_files:
         raise ValueError("at least one of --media, --sfx-manifest, or --sfx-files is required")
     violations = []
@@ -257,16 +285,25 @@ def evaluate(media=None, sfx_manifest=None, sfx_files=None, max_centroid_hz=4000
         if duration_sec is not None:
             if not isinstance(duration_sec, (int, float)) or duration_sec <= 0:
                 raise ValueError("duration_sec must be positive")
-            density = round(len(sfx_items) / (duration_sec / 60.0), 2)
+            density_units = count_density_units(sfx_items, cluster_window_ms=cluster_window_ms)
+            density = round(density_units / (duration_sec / 60.0), 2)
             checks["sfx_density_per_min"] = density
+            checks["sfx_density_units"] = density_units
+            checks["sfx_density_policy"] = density_policy
             if density > max_density:
-                violations.append({
+                finding = {
                     "code": "sfx_density_exceeded",
                     "events_per_min": density,
                     "limit_per_min": max_density,
                     "event_count": len(sfx_items),
+                    "density_units": density_units,
+                    "policy": density_policy,
                     "duration_sec": duration_sec,
-                })
+                }
+                if density_policy == "fail":
+                    violations.append(finding)
+                else:
+                    warnings.append(finding)
         shot_counts = Counter(x["shot"] for x in sfx_items if isinstance(x, dict) and x.get("shot"))
         if shot_counts:
             over = {k: v for k, v in shot_counts.items() if v > max_per_shot}
@@ -299,6 +336,8 @@ def main():
     parser.add_argument("--max-true-peak", type=float, default=-1.0)
     parser.add_argument("--max-density", type=float, default=14.0)
     parser.add_argument("--max-per-shot", type=int, default=2)
+    parser.add_argument("--density-policy", choices=("warn", "fail"), default="warn")
+    parser.add_argument("--cluster-window-ms", type=int, default=250)
     args = parser.parse_args()
     try:
         report = evaluate(
@@ -310,6 +349,8 @@ def main():
             max_true_peak=args.max_true_peak,
             max_density=args.max_density,
             max_per_shot=args.max_per_shot,
+            density_policy=args.density_policy,
+            cluster_window_ms=args.cluster_window_ms,
         )
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         print(json.dumps({"result": "pending", "error": str(exc)}, ensure_ascii=False, indent=2))

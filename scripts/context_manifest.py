@@ -7,7 +7,9 @@ ROOT = Path(__file__).parents[1]
 PHASES = {
     "rough": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "references/01-粗剪规则.md"],
     "director": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/director.md", "cards/evidence_retrieval.md"],
-    "motion": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/edit.md"],
+    "motion": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/motion_design.md", "cards/director.md"],
+    "motion_design": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/motion_design.md", "cards/director.md"],
+    "engineering": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/edit.md", "scripts/README.md"],
     "revision": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/revision.md"],
     "acceptance": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/review.md"],
     "evolve": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/evolve.md"],

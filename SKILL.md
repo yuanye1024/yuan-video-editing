@@ -17,7 +17,7 @@ description: Use when yuan 的口播视频需要统筹导演方案落地、粗�
 
 1. 恢复 `project_state.json`，确认版本、已确认项、保护项、授权范围和下一步。
 2. 整期先执行 [导演卡](cards/director.md)，一次产出「导演总纲 + 主剪九列表」，主剪不得绕过整体导演方案。先最小读取，再按 [证据检索卡](cards/evidence_retrieval.md) 补齐必要证据。
-3. 按阶段选择 [主剪卡](cards/edit.md)、[返修卡](cards/revision.md) 或 [验收卡](cards/review.md)；阶段输出不完整或触发停止条件时不得推进。
+3. 按阶段选择 [导演卡](cards/director.md)、[镜头语言卡](cards/motion_design.md)、[主剪卡](cards/edit.md)、[返修卡](cards/revision.md) 或 [验收卡](cards/review.md)；阶段输出不完整或触发停止条件时不得推进。
 4. 规定检查点输出短 JSON 并跑 `scripts/context_gate.py`。实剪不满意或拆解新样片时，走 [进化路由卡](cards/evolve.md) 按角色原地融合或升格机检，严禁一味追加文字条款。
 
 ## 经验库

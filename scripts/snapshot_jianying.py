@@ -25,6 +25,78 @@ def index_ids(value):
     return [index_ids(x) for x in value]
 
 
+def _round_corner(mask):
+    if not isinstance(mask, dict):
+        return None
+    value = mask.get("roundCorner")
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _crop_size(value):
+    if isinstance(value, dict):
+        for width_key, height_key in (("width", "height"), ("w", "h")):
+            if isinstance(value.get(width_key), (int, float)) and isinstance(value.get(height_key), (int, float)):
+                return float(value[width_key]), float(value[height_key])
+    if isinstance(value, (list, tuple)) and len(value) >= 4:
+        if all(isinstance(x, (int, float)) for x in value[2:4]):
+            return float(value[2]), float(value[3])
+    return None
+
+
+def _material_size(material):
+    if not isinstance(material, dict):
+        return None
+    for candidate in (material.get("crop"), material.get("material", {}).get("crop") if isinstance(material.get("material"), dict) else None):
+        size = _crop_size(candidate)
+        if size:
+            return size
+    for width_key, height_key in (("width", "height"), ("w", "h"), ("source_width", "source_height")):
+        if isinstance(material.get(width_key), (int, float)) and isinstance(material.get(height_key), (int, float)):
+            return float(material[width_key]), float(material[height_key])
+    return None
+
+
+def circle_aspect_gate(draft, tolerance=0.01):
+    """Check effective source aspect for rounded masks without assuming a schema version."""
+    materials = {}
+    for item in (draft.get("materials", {}).get("videos", []) if isinstance(draft.get("materials"), dict) else []):
+        if isinstance(item, dict) and item.get("id"):
+            materials[item["id"]] = item
+    violations, pending = [], []
+
+    def visit(value, path=(), current_segment=None):
+        if isinstance(value, dict):
+            segment = value if "material_id" in value else current_segment
+            mask = value.get("common_mask")
+            if mask is not None and _round_corner(mask) is not None and _round_corner(mask) >= 0.99:
+                material_id = segment.get("material_id") if isinstance(segment, dict) else None
+                material = materials.get(material_id)
+                size = _material_size(material) if material else None
+                size = size or _crop_size(value.get("crop")) or _crop_size(value.get("material_crop"))
+                if not size and isinstance(value.get("width"), (int, float)) and isinstance(value.get("height"), (int, float)):
+                    size = float(value["width"]), float(value["height"])
+                item = {"path": ".".join(map(str, path)), "material_id": material_id}
+                if not size or size[0] <= 0 or size[1] <= 0:
+                    item["reason"] = "effective_crop_size_unresolved"
+                    pending.append(item)
+                else:
+                    ratio = size[0] / size[1]
+                    item.update(width=size[0], height=size[1], ratio=round(ratio, 6))
+                    if abs(ratio - 1.0) > tolerance:
+                        violations.append(item)
+            for key, child in value.items():
+                visit(child, path + (key,), segment)
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                visit(child, path + (index,), current_segment)
+
+    visit(draft)
+    return violations, pending
+
+
 def snapshot(draft):
     if not isinstance(draft, dict) or not isinstance(draft.get("tracks"), list) or not draft["tracks"]:
         raise ValueError("expected nonempty draft tracks")
@@ -55,8 +127,11 @@ def snapshot(draft):
         for seg in track["segments"]:
             if seg["material_id"] not in known:
                 pending.append(f"{track['id']}/{seg['id']}: unresolved material")
+    circle_violations, circle_pending = circle_aspect_gate(draft)
+    pending.extend({"code": "circle_aspect_unresolved", **item} for item in circle_pending)
     return {"jianying_snapshot": 1, "draft": index_ids(draft),
-            "media_sha256": hashes, "pending": pending}
+            "media_sha256": hashes, "circle_aspect_violations": circle_violations,
+            "pending": pending}
 
 
 if __name__ == "__main__":
@@ -68,4 +143,6 @@ if __name__ == "__main__":
     except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(2)
+    if result.get("circle_aspect_violations"):
+        sys.exit(1)
     sys.exit(2 if result["pending"] else 0)

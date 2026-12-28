@@ -65,7 +65,7 @@ class AudioRedlineGateTests(unittest.TestCase):
             manifest = Path(td) / "dense.json"
             manifest.write_text(json.dumps({"duration_sec": 30.0, "events": events}))
             proc = subprocess.run(
-                [sys.executable, str(SCRIPTS / "check_audio_redlines.py"), "--media", str(hot), "--sfx-manifest", str(manifest)],
+                [sys.executable, str(SCRIPTS / "check_audio_redlines.py"), "--media", str(hot), "--sfx-manifest", str(manifest), "--density-policy", "fail"],
                 capture_output=True, text=True,
             )
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
@@ -73,6 +73,26 @@ class AudioRedlineGateTests(unittest.TestCase):
             codes = {v["code"] for v in out["violations"]}
             self.assertIn("sfx_density_exceeded", codes)
             self.assertIn("true_peak_exceeded", codes)
+
+    def test_density_warns_by_default_and_clusters_action_layers(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "warm.wav"
+            _write_sine_wav(p, freq_hz=900.0, amp=0.2)
+            events = [
+                {"time": 1.00, "shot": "S01", "event_group": "tap", "file": str(p)},
+                {"time": 1.08, "shot": "S01", "event_group": "tap", "file": str(p)},
+                {"time": 1.12, "shot": "S01", "event_group": "tap", "file": str(p)},
+            ]
+            manifest = Path(td) / "clustered.json"
+            manifest.write_text(json.dumps({"duration_sec": 1.0, "events": events}))
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "check_audio_redlines.py"), "--sfx-manifest", str(manifest)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["checks"]["sfx_density_units"], 1)
+            self.assertEqual(out["checks"]["sfx_density_policy"], "warn")
 
 
 class SubtitleRedlineGateTests(unittest.TestCase):
@@ -223,3 +243,12 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         from scripts.context_manifest import build
         m = build("evolve")
         self.assertIn("cards/evolve.md", "\n".join(x["path"] for x in m["modules"]))
+
+    def test_motion_and_engineering_manifests_are_separate(self):
+        from scripts.context_manifest import build
+        motion = "\n".join(x["path"] for x in build("motion_design")["modules"])
+        engineering = "\n".join(x["path"] for x in build("engineering")["modules"])
+        self.assertIn("cards/motion_design.md", motion)
+        self.assertIn("cards/director.md", motion)
+        self.assertIn("cards/edit.md", engineering)
+        self.assertNotIn("cards/motion_design.md", engineering)

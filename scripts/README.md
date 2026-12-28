@@ -106,16 +106,29 @@ python3 scripts/context_manifest.py acceptance --project-state /abs/path/PROJECT
 把最容易“写了但漏执行”的工程红线从文字升级为阶段出口自动拦截：
 
 ```sh
-# 1. 音频红线：黑名单 SFX（ding/高频预设）、频谱质心 <= 4kHz、密度 <= 14/min、母带真峰 <= -1.0 dBTP
+# 1. 音频红线：黑名单 SFX（ding/高频预设）、频谱质心 <= 4kHz、动作音群密度预警、母带真峰 <= -1.0 dBTP
 python3 scripts/check_audio_redlines.py --media output.mp4 --sfx-manifest sfx_manifest.json
 
 # 2. 字幕红线：100% 逐字还原、严禁折行、视觉宽度 <= 22 / 1180px、清屏区零侵入、安全带 y=1165..1260
 python3 scripts/check_subtitles.py --render subs.json --ref-srt voice.srt --clear-ranges clear.json
 
-# 3. 三未定禁开工 & 开头样片扩片门禁（缺原话出处或原件路径直接返回 1 阻断）
+# 3. 剪映正圆门禁：带 `roundCorner>=0.99` 的蒙版必须对应有效 `1:1` 素材或裁剪
+python3 scripts/snapshot_jianying.py draft_content.json
+
+# 4. 三未定禁开工 & 开头样片扩片门禁（缺原话出处或原件路径直接返回 1 阻断）
 python3 scripts/validate_state.py gate project_state.json --target batch_production
 python3 scripts/validate_state.py gate project_state.json --target full_expansion
 
-# 4. 自我迭代进化路由校验（拦截对 execution_miss 盲目追加文字、拦截招式错塞进导演/剪辑）
+# 5. 自我迭代进化路由校验（拦截对 execution_miss 盲目追加文字、拦截招式错塞进导演/剪辑）
 python3 scripts/validate_state.py retro retro.json
 ```
+
+音效密度默认按 `event_group` 或同镜头短时间动作音群统计并给出预警，需要本期明确选择严格模式时加 `--density-policy fail`。永久红线仍始终阻断黑名单、刺耳高频、缺失文件和削波。
+
+## 条件式运镜证据
+
+```sh
+python3 scripts/check_motion_evidence.py visual_execution_plan.json
+```
+
+只有 `motion.required=true` 的镜头需要四帧连拍。静态读屏镜可以声明 `required=false`，不会因为没有推拉而失败。脚本检查交接字段、四帧文件和重复帧，是否真的符合导演意图仍由视觉审片确认。
