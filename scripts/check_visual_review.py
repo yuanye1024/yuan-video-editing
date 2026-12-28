@@ -22,6 +22,10 @@ ISSUE_CODES = {
     "annotation_misaligned",
     "version_mismatch",
     "unverified",
+    "generic_visual",
+    "text_substitutes_evidence",
+    "container_repetition",
+    "ui_micro_jitter",
 }
 
 

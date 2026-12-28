@@ -41,6 +41,12 @@ def validate_state(data):
         raise ValueError("authorization lists required")
     if "gates" in data and not isinstance(data["gates"], dict):
         raise ValueError("gates must be an object")
+    if "creative_replan_required" in data and not isinstance(data["creative_replan_required"], bool):
+        raise ValueError("creative_replan_required must be a boolean")
+    if "source_gaps" in data and not isinstance(data["source_gaps"], list):
+        raise ValueError("source_gaps must be an array")
+    if "plan_basis" in data and not isinstance(data["plan_basis"], dict):
+        raise ValueError("plan_basis must be an object")
 
 
 def validate_retro(data):
@@ -95,11 +101,17 @@ def check_gate(data, target):
         ("style_confirmed", ("evidence", "artifact")),
         ("storyboard_confirmed", ("evidence", "artifact")),
         ("keyframe_sample_confirmed", ("evidence", "artifact")),
+        ("creative_review_confirmed", ("evidence", "artifact")),
     ]
     if target == "full_expansion":
         req_specs.append(("opening_sample_confirmed", ("evidence", "range")))
     elif target != "batch_production":
         raise ValueError(f"unknown gate target: {target}")
+
+    if data.get("creative_replan_required") is True:
+        req_specs.append(("creative_replan_confirmed", ("evidence", "artifact")))
+    if data.get("source_gaps"):
+        req_specs.append(("source_gap_resolved", ("evidence", "artifact")))
 
     missing = []
     passed = []

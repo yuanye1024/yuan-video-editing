@@ -13,15 +13,27 @@
           "id": {"type": "string", "minLength": 1},
           "intent": {"type": "string", "minLength": 1},
           "visual_mode": {"enum": ["static_reading", "real_action", "camera_motion", "focus_transition", "mixed"]},
-          "source_class": {"enum": ["real_capture", "real_comparison", "live_recording", "illustration", "synthetic_ui"]},
+          "source_class": {"enum": ["real_capture", "real_comparison", "live_recording", "illustration", "synthetic_ui", "crisp_ui"]},
           "real_source_artifact": {"type": "string"},
           "illustrative_exception": {"type": "string"},
+          "container_id": {"type": "string"},
+          "container_variation_note": {"type": "string"},
+          "implementation": {
+            "type": "object",
+            "properties": {
+              "source_class": {"enum": ["crisp_ui", "photo", "video", "illustration", "other"]},
+              "render_method": {"enum": ["native", "gpu_subpixel", "supersampled", "ffmpeg_zoompan", "other"]},
+              "supersampled": {"type": "boolean"},
+              "subpixel": {"type": "boolean"}
+            }
+          },
           "motion": {
             "type": "object",
             "required": ["required"],
             "properties": {
               "required": {"type": "boolean"},
               "kind": {"type": "string"},
+              "purpose": {"type": "string", "minLength": 1},
               "frames": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "string"}}
             }
           }

@@ -161,6 +161,7 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
                 "style_confirmed": {"confirmed": True, "evidence": "yuan: 用浅色杂志风", "artifact": "style:light-editorial"},
                 "storyboard_confirmed": {"confirmed": True, "evidence": "yuan: 分镜过", "artifact": "STORYBOARD.md"},
                 "keyframe_sample_confirmed": {"confirmed": True, "evidence": "yuan: 定样确认", "artifact": "board_v1.html"},
+                "creative_review_confirmed": {"confirmed": True, "evidence": "yuan: 去字反证与原速审片通过", "artifact": "creative_review_v1.json"},
             },
         }
 
@@ -168,10 +169,16 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "state.json"
             state = self._base_state()
+            state["gates"]["creative_review_confirmed"] = {"confirmed": False, "evidence": "", "artifact": ""}
             p.write_text(json.dumps(state, ensure_ascii=False))
-            # Batch production passes once all 3 gates confirmed
+            # Creative review is a separate gate from technical keyframe confirmation.
             r1 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"], capture_output=True, text=True)
-            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
+            self.assertEqual(json.loads(r1.stdout)["missing_gates"][0]["gate"], "creative_review_confirmed")
+            state["gates"]["creative_review_confirmed"] = {"confirmed": True, "evidence": "yuan: 去字反证通过", "artifact": "creative_review_v1.json"}
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            r1b = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"], capture_output=True, text=True)
+            self.assertEqual(r1b.returncode, 0, r1b.stdout + r1b.stderr)
             # Full expansion blocks without opening_sample_confirmed
             r2 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "full_expansion"], capture_output=True, text=True)
             self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
@@ -187,6 +194,58 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
             p.write_text(json.dumps(state, ensure_ascii=False))
             r4 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "full_expansion"], capture_output=True, text=True)
             self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+
+    def test_creative_replan_required_blocks_until_new_director_basis_is_confirmed(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "state.json"
+            state = self._base_state()
+            state["creative_replan_required"] = True
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            blocked = subprocess.run(
+                [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+            report = json.loads(blocked.stdout)
+            self.assertIn("creative_replan_confirmed", {item["gate"] for item in report["missing_gates"]})
+
+            state["gates"]["creative_replan_confirmed"] = {
+                "confirmed": True,
+                "evidence": "yuan: 风格变化后重新确认导演方案",
+                "artifact": "director_plan_v2.json",
+            }
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            passed = subprocess.run(
+                [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+
+    def test_source_gap_blocks_until_material_or_explicit_redesign_is_recorded(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "state.json"
+            state = self._base_state()
+            state["source_gaps"] = ["S03: missing real marketing-cost evidence"]
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            blocked = subprocess.run(
+                [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+            report = json.loads(blocked.stdout)
+            self.assertIn("source_gap_resolved", {item["gate"] for item in report["missing_gates"]})
+
+            state["gates"]["source_gap_resolved"] = {
+                "confirmed": True,
+                "evidence": "yuan: 已补真实对比素材",
+                "artifact": "source_manifest_v2.json",
+            }
+            p.write_text(json.dumps(state, ensure_ascii=False))
+            passed = subprocess.run(
+                [sys.executable, str(SCRIPTS / "validate_state.py"), "gate", str(p), "--target", "batch_production"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
 
     def test_evolve_retro_blocks_blind_append_and_enforces_routing(self):
         with tempfile.TemporaryDirectory() as td:

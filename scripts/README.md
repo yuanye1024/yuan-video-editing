@@ -130,7 +130,7 @@ python3 scripts/check_subtitles.py --render subs.json --ref-srt voice.srt --clea
 # 3. 剪映正圆门禁：带 `roundCorner>=0.99` 的蒙版必须对应有效 `1:1` 素材或裁剪
 python3 scripts/snapshot_jianying.py draft_content.json
 
-# 4. 三未定禁开工 & 开头样片扩片门禁（缺原话出处或原件路径直接返回 1 阻断）
+# 4. 三未定、创意样片未确认禁开工 & 开头样片扩片门禁（缺原话出处、原件路径或去字反证记录直接返回 1 阻断）。若导演方案的风格、节奏、素材前提或叙事顺序发生变化，还必须通过 creative_replan_confirmed
 python3 scripts/validate_state.py gate project_state.json --target batch_production
 python3 scripts/validate_state.py gate project_state.json --target full_expansion
 
@@ -146,4 +146,4 @@ python3 scripts/validate_state.py retro retro.json
 python3 scripts/check_motion_evidence.py visual_execution_plan.json
 ```
 
-只有 `motion.required=true` 的镜头需要四帧连拍。静态读屏镜可以声明 `required=false`，不会因为没有推拉而失败。脚本检查交接字段、四帧文件和重复帧，是否真的符合导演意图仍由视觉审片确认。
+只有 `motion.required=true` 的镜头需要四帧连拍。静态读屏镜可以声明 `required=false`，不会因为没有推拉而失败。脚本检查交接字段、四帧文件和重复帧，是否真的符合导演意图仍由视觉审片确认。若镜头声明 `implementation.source_class=crisp_ui`，使用未经过 `supersampled` 或 `subpixel` 标记的 `ffmpeg_zoompan` 会被阻断。连续镜头复用同一 `container_id` 只产生 `repetition_review` 警告，不强制轮换招式。
