@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 PHASES = {
-    "rough": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md"],
+    "rough": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "references/01-粗剪规则.md"],
     "director": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/director.md", "cards/evidence_retrieval.md"],
     "motion": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/edit.md"],
     "revision": ["SKILL.md", "references/00-执行入口.md", "cards/README.md", "cards/context_health.md", "cards/revision.md"],

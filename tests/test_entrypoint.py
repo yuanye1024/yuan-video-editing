@@ -13,6 +13,16 @@ class EntrypointTests(unittest.TestCase):
         for phrase in ('合并表达', '决定归宿', '淘汰', '正例和一个反例'):
             self.assertIn(phrase, text)
 
+    def test_rough_manifest_includes_rough_rules_only_when_needed(self):
+        from scripts.context_manifest import build
+        def paths(phase):
+            return {Path(item['path']).relative_to(ROOT).as_posix()
+                    for item in build(phase)['modules']}
+
+        self.assertIn('references/01-粗剪规则.md', paths('rough'))
+        self.assertNotIn('references/01-粗剪规则.md', paths('director'))
+        self.assertNotIn('cards/review.md', paths('rough'))
+
     def test_context_manifest_uses_phase_allowlist(self):
         from scripts.context_manifest import build
         result = build('director')
