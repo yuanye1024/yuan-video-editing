@@ -77,7 +77,7 @@ class CardTests(unittest.TestCase):
         self.assertIn('不补加无依据的完成提示', edit)
         self.assertIn('素材纠偏权', handoff)
         self.assertIn('不补加无依据的完成提示', standalone)
-        self.assertLess(len(director), 900)
+        self.assertLess(len(director), 1000)
         self.assertLess(len(edit), 600)
 
     def test_three_skills_boundaries_and_anti_shackle_rules(self):

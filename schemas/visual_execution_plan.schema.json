@@ -8,9 +8,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "visual_mode", "source_class", "motion"],
+        "required": ["id", "intent"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
+          "intent": {"type": "string", "minLength": 1},
           "visual_mode": {"enum": ["static_reading", "real_action", "camera_motion", "focus_transition", "mixed"]},
           "source_class": {"enum": ["real_capture", "real_comparison", "live_recording", "illustration", "synthetic_ui"]},
           "real_source_artifact": {"type": "string"},

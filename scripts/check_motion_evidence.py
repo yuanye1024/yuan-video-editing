@@ -16,13 +16,17 @@ def check(plan):
             violations.append({"code": "missing_shot_id"})
             continue
         sid = shot["id"]
+        if not isinstance(shot.get("intent"), str) or not shot["intent"].strip():
+            violations.append({"code": "missing_shot_intent", "shot": sid})
+        detail = {"shot": sid, "required": None, "visual_mode": shot.get("visual_mode")}
         motion = shot.get("motion")
         if not isinstance(motion, dict) or not isinstance(motion.get("required"), bool):
-            violations.append({"code": "missing_motion_declaration", "shot": sid})
+            detail["status"] = "not_declared"
+            details.append(detail)
             continue
         required = motion["required"]
         frames = motion.get("frames", [])
-        detail = {"shot": sid, "required": required, "visual_mode": shot.get("visual_mode")}
+        detail["required"] = required
         if not required:
             if frames:
                 pending.append({"code": "unexpected_motion_evidence", "shot": sid})
