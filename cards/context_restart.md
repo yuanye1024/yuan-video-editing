@@ -4,6 +4,8 @@
 阶段切换、目标变更、版本冲突、保护项丢失、越权、重复漏规则或回读矛盾时，停止批量操作，保存 `project_state.json`。缺素材、工具或决定时先阻塞。写状态、生成交接包和收到重启请求都不能证明上下文已切换。
 
 ## 交接包
+包装与工程用 `python3 scripts/phase_handoff.py prepare STATE packaging` 或 `engineering`。助手把返回的 handoff 加当前 threadId 排队。接收方执行其中的 accept 命令，只读返回清单。包装只拿导演原件、选中的素材和参考，工程只拿已冻结的包装方案与所需工程输入。实际读取保存在各自交接目录的 `loaded.json`，进入下一阶段前验证。不得把旧聊天或全量状态附给接收方。
+
 普通切换运行 `prepare_restart.py` 和 `check_restart.py`，新会话用 `accept_restart.py accept RESTART STATE RESUME` 接收。工程或返修转独立审片，运行 `python3 scripts/check_creative_review.py prepare STATE`，由脚本限定可读范围，使用新的审片目录。交接只传本轮任务、入口路径和命令。不要附上聊天、方案或排错结果。
 
 ## 恢复顺序

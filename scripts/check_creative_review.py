@@ -79,6 +79,7 @@ class Review:
         if not isinstance(config, dict) or config.get("kind") not in ("sample", "final"):
             raise ValueError("missing creative_review configuration")
         self.kind = config["kind"]
+        self.root = root
         self.data = data
         self.intents = read_plan(data, root)
         for key in ("video", "manifest", "bundle"):
@@ -103,6 +104,8 @@ class Review:
         self.binding = digest({
             "review": config, "plan": file_hash(root / data["director_plan"]),
             "basis": data["plan_basis"], "video": self.media_sha,
+            **({"packaging": file_hash(root / data["visual_execution_plan"])}
+               if "visual_execution_plan" in data else {}),
             "manifest": file_hash(self.manifest_path), "source_gaps": data.get("source_gaps", []),
             "replan": data.get("creative_replan_required", False),
             "card": file_hash(self.card),
@@ -160,6 +163,12 @@ class Review:
     def prepare(self):
         if self.data["phase"] not in ("edit", "engineering", "revision"):
             raise ValueError("start from engineering or revision")
+        if "phase_handoffs" in self.data or "visual_execution_plan" in self.data:
+            if __package__:
+                from .phase_handoff import verify
+            else:
+                from phase_handoff import verify
+            verify(self.data, self.root, live=self.data["phase"] != "revision")
         if not prepare_restart.runtime_id():
             raise ValueError("source runtime session unavailable")
         self.folder.mkdir(parents=True, exist_ok=False)

@@ -219,7 +219,7 @@ class CreativeReviewTests(unittest.TestCase):
 
 class AttentionTests(unittest.TestCase):
     def test_manifest_accepts_actual_modules_and_blocks_missing_files(self):
-        for phase in ("bootstrap", "creative_review", "director", "engineering", "acceptance"):
+        for phase in ("bootstrap", "creative_review", "director", "packaging", "engineering", "acceptance"):
             m = build(phase)
             paths = [e["path"] for e in m["modules"]]
             self.assertEqual(check(m, {"loaded_files": paths})["result"], "pass")

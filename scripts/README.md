@@ -102,17 +102,33 @@ python3 scripts/context_manifest.py acceptance --project-state /abs/path/PROJECT
 ```sh
 python3 scripts/prepare_restart.py project_state.json restart_record.json \
   --trigger phase_change \
-  --reason "导演方案已冻结，进入工程落地" \
+  --reason "准备局部返修" \
   --source-session current-thread \
   --next-action "读取导演交接包" \
   --allowed-read cards/context_restart.md \
-  --allowed-read cards/edit.md \
+  --allowed-read cards/revision.md \
   --allowed-read project_state.json \
-  --next-phase edit
+  --next-phase revision
 python3 scripts/check_restart.py restart_record.json project_state.json
 # 由助手在新会话接收，resume.json 选未用过的路径
 python3 scripts/accept_restart.py accept restart_record.json project_state.json resume.json
 ```
+
+### 视觉包装和工程交接
+
+整期制作在状态里配置两个独立的新目录。导演计划按下方约定。未做包装的直接验片或单段技术检查无需伪造包装记录。
+
+```json
+{
+  "phase_handoffs": {
+    "packaging": {"bundle": "handoffs/p1", "inputs": ["source_index.json"]},
+    "engineering": {"bundle": "handoffs/e1", "inputs": ["asset_manifest.json"]}
+  },
+  "visual_execution_plan": "visual_execution_plan.json"
+}
+```
+
+导演交接时运行 `python3 scripts/phase_handoff.py prepare STATE packaging`。助手按[重启卡](../cards/context_restart.md)把结果中的 handoff 发给当前线程。新上下文执行返回的 accept 命令，按实际读取填写 loaded.json。包装沿用导演原件的镜号、意图和版本，交出实施方案。状态转入包装后，在包装会话运行 `python3 scripts/phase_handoff.py prepare STATE engineering`。工程接收后同样记录实际读取，运行 `python3 scripts/phase_handoff.py verify STATE`。每次交接使用新目录，核对授权、读取、输入内容和两次会话变化。工程取证单独存放，不改冻结方案。已声明包装的项目在发起审片和批量放行时自动复查。脚本返回待发送参数，真正排队仍由助手调用 T3 工具。
 
 ## 跨 Harness 上下文健康度
 
@@ -136,6 +152,10 @@ python3 scripts/accept_restart.py accept restart_record.json project_state.json 
 4. 生产门禁直接核验凭证、媒体、镜头范围及报告，派生 creative_review_confirmed。手填通过无效。已有显式否决仍需解除。样片用于 batch_production 和 full_expansion，后者还需开头样片确认。定版改用 kind=final，对整片执行相同隔离流程并完成 manifest 同目录的 review_record.json，再跑 delivery。独立审片不替代技术验收、听审和 yuan 的最终决定。
 5. `verify STATE` 可单独核对。不同运行时会话和申报过的读取路径只提供流程证据。当前使用 CODEX_SESSION_ID，缺失或相同时拒收。工作区可写，凭证用于防漏步和误用旧版，不能对抗蓄意改写文件或环境。脚本不能验证审美、是否真正播放或是否偷偷读过历史。
 
+## 独立审片 A/B
+
+按[对照卡](../cards/creative_review_ab.md)准备两版。运行 `python3 scripts/compare_review_runs.py BEFORE_STATE AFTER_STATE`，传入项目状态文件。脚本核验盲看记录与同版证据，列出共同镜号和差异。缺播放或观察证据仍待查。
+
 ## 硬红线机器门禁与进化路由校验
 
 把最容易“写了但漏执行”的工程红线从文字升级为阶段出口自动拦截：
@@ -147,8 +167,13 @@ python3 scripts/check_audio_redlines.py --media output.mp4 --sfx-manifest sfx_ma
 # 2. 字幕红线：100% 逐字还原、严禁折行、视觉宽度 <= 22 / 1180px、清屏区零侵入、安全带 y=1165..1260
 python3 scripts/check_subtitles.py --render subs.json --ref-srt voice.srt --clear-ranges clear.json
 
-# 3. 剪映正圆门禁：带 `roundCorner>=0.99` 的蒙版必须对应有效 `1:1` 素材或裁剪
-python3 scripts/snapshot_jianying.py draft_content.json
+# 3. 透明轨、装轨素材和剪映门禁
+python3 scripts/check_transparency.py v2/*.mov > alpha.json
+python3 scripts/check_timeline_assets.py v1_material_manifest.json --draft draft_content.json > slots.json
+python3 scripts/check_media.py movie.mp4 --fps 30 --size 1920x1440 --frames "$FRAMES" --render-source-sha256 "$MP4_SOURCE" > media.json
+python3 scripts/snapshot_jianying.py draft_content.json "$DRAFT_SOURCE" "$MP4_SHA256" > snapshot.json
+python3 scripts/check_delivery_consistency.py media.json snapshot.json --pairs pairs.json > consistency.json
+python3 scripts/check_audience_text.py visible_text.json --report copy.json
 
 # 4. 样片前核验导演依据。状态标记 creative_replan_required 时核验重判确认。批量、扩片、定版分别查验同版审片凭证和对应确认
 python3 scripts/validate_state.py gate project_state.json --target sample
@@ -161,6 +186,13 @@ python3 scripts/validate_state.py retro retro.json
 ```
 
 音效密度默认按 `event_group` 或同镜头短时间动作音群统计并给出预警，需要本期明确选择严格模式时加 `--density-policy fail`。永久红线仍始终阻断黑名单、刺耳高频、缺失文件和削波。
+
+### 报告与输入
+
+- V1 只用于独立预切、原速装轨的单镜。按分镜给出目标，不从已装入素材反推。清单的 clips 按轨道顺序排列，路径相对清单。默认第一条视频轨，也可给 track_id。例 `{"clips":[{"id":"S1","path":"a.mp4","start_frame":0,"target_frames":120}]}`。可给原定素材的 expected_sha256。默认帧差容许 2 帧，实际槽位按帧精确对比。实录均值低于 35 标出，设计暗底逐镜写 allow_dark 和 dark_reason。透明轨有限抽样、没有低透明像素均记待查。
+- 两路构建分别在构建时保存同一份源文件清单的 SHA-256（含路径、文件摘要和渲染版本），作为 MP4_SOURCE 和 DRAFT_SOURCE。MP4_SHA256 来自 media.json 的 sha256。历史无记录时不要倒填。pairs.json 是数组，填写从零开始的项目帧号和同帧图片路径。例 `[{"frame":100,"mp4":"a.png","jianying":"b.png"}]`。仿真用 `{"frame":100,"mp4":"a.png","mode":"premultiplied","overlay":"v2.png","background":"base.png"}`，底图包含其他可见层。路径相对 pairs.json。核对取图时间和遮挡范围，脚本仅比较所给 RGB 图像，默认平均绝对误差上限为 1/255。仿真不能证明剪映实开效果。
+- 生产状态的 engineering_checks 逐项填 alpha、timeline_assets、jianying、delivery_consistency。适用项写 `{"applicable":true,"report":"alpha.json","report_sha256":"报告文件摘要"}`，不涉及的项写 `{"applicable":false,"reason":"本轮仅审单轨样片"}`。用 `shasum -a 256 alpha.json` 取报告摘要。已交剪映草稿须提供 jianying_draft 路径，本版审片视频用作对照。两路文件和摘要都要与本版一致。
+- audience_text 写 `{"source":"visible_text.json","report":"copy.json"}`，有其他来源在 additional 数组继续列同样的对象。汇总上屏字，包括字幕、标签和动画。HTML 或 JS 源码只作补查，注释和动态拼字需实看。没有文字时明确给 `{"texts":[]}`。检查完成后填写 gates.engineering_confirmed.confirmed 与 gates.audience_text_confirmed.confirmed。即使为 true 仍校验原件与报告。
 
 ## 条件式运镜证据
 

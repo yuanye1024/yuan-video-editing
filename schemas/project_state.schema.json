@@ -2,7 +2,7 @@
   "type": "object",
   "required": ["phase", "version", "approved", "protected", "authorization", "open_risks", "next_action"],
   "properties": {
-    "phase": {"enum": ["acceptance", "creative_review", "director", "done", "edit", "engineering", "evolve", "motion", "motion_design", "review", "revision", "rough"]},
+    "phase": {"enum": ["acceptance", "creative_review", "director", "done", "edit", "engineering", "evolve", "motion", "motion_design", "packaging", "review", "revision", "rough"]},
     "version": {"type": "string", "minLength": 1},
     "approved": {"type": "array"},
     "protected": {"type": "array"},
@@ -12,6 +12,15 @@
     "source_gaps": {"type": "array"},
     "creative_replan_required": {"type": "boolean"},
     "director_plan": {"type": "string", "minLength": 1},
+    "visual_execution_plan": {"type": "string", "minLength": 1},
+    "phase_handoffs": {
+      "type": "object", "required": ["packaging", "engineering"],
+      "properties": {
+        "packaging": {"$ref": "#/$defs/phase_bundle"},
+        "engineering": {"$ref": "#/$defs/phase_bundle"}
+      }
+    },
+    "jianying_draft": {"type": "string", "minLength": 1},
     "plan_basis": {
       "type": "object",
       "required": ["style", "rhythm", "sources", "narrative"],
@@ -32,6 +41,25 @@
         "bundle": {"type": "string", "minLength": 1}
       }
     },
+    "audience_text": {
+      "type": "object",
+      "required": ["source", "report"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "report": {"type": "string", "minLength": 1},
+        "additional": {"type": "array", "items": {"type": "object", "required": ["source", "report"]}}
+      }
+    },
+    "engineering_checks": {
+      "type": "object",
+      "required": ["alpha", "timeline_assets", "jianying", "delivery_consistency"],
+      "properties": {
+        "alpha": {"$ref": "#/$defs/check_report"},
+        "timeline_assets": {"$ref": "#/$defs/check_report"},
+        "jianying": {"$ref": "#/$defs/check_report"},
+        "delivery_consistency": {"$ref": "#/$defs/check_report"}
+      }
+    },
     "gates": {
       "type": "object",
       "properties": {
@@ -39,11 +67,36 @@
         "storyboard_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
         "keyframe_sample_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
         "creative_review_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
+        "audience_text_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
+        "engineering_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
         "opening_sample_confirmed": {"type": "object", "properties": {"confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "range": {"type": "string"}, "artifact": {"type": "string"}}},
         "creative_replan_confirmed": {"type": "object", "properties": {"basis": {"type": "object"}, "confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}},
         "source_gap_resolved": {"type": "object", "properties": {"basis": {"type": "array"}, "confirmed": {"type": "boolean"}, "evidence": {"type": "string"}, "artifact": {"type": "string"}}}
       }
     },
     "eye_contact_audit": {"type": "object"}
+  },
+  "$defs": {
+    "phase_bundle": {
+      "type": "object", "required": ["bundle"],
+      "properties": {
+        "bundle": {"type": "string", "minLength": 1},
+        "inputs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "risks": {"type": "array"}
+      }
+    },
+    "check_report": {
+      "type": "object",
+      "required": ["applicable"],
+      "properties": {
+        "applicable": {"type": "boolean"},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "report": {"type": "string", "minLength": 1},
+        "report_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "if": {"properties": {"applicable": {"const": true}}},
+      "then": {"required": ["report", "report_sha256"]},
+      "else": {"required": ["reason"]}
+    }
   }
 }

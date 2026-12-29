@@ -66,6 +66,7 @@ if __name__ == "__main__":
     parser.add_argument("--fps", type=Fraction, required=True)
     parser.add_argument("--size", required=True)
     parser.add_argument("--frames", type=int, required=True)
+    parser.add_argument("--render-source-sha256")
     args = parser.parse_args()
     if args.fps <= 0 or args.frames <= 0:
         parser.error("positive fps and frame count required")
@@ -77,5 +78,7 @@ if __name__ == "__main__":
     report.update(scope="media_subset_only", path=str(args.path),
                   target=dict(fps=str(args.fps), size=args.size, frames=args.frames),
                   unverified=["content_sync", "creative", "playback", "project"])
+    if args.render_source_sha256:
+        report["render_source_sha256"] = args.render_source_sha256
     print(json.dumps(report, indent=2, ensure_ascii=False))
     sys.exit({"pass": 0, "fail": 1, "pending": 2}[report["result"]])

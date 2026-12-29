@@ -84,7 +84,7 @@ def compare(before, after, plan):
         result = "pending"
     return dict(scope="snapshot_only", baseline=digest(before), actual=digest(after),
                 changes=evidence, missing_edits=list(expected),
-                pending=sorted(set(pending)), result=result)
+                pending=[json.loads(s) for s in sorted({canonical(item) for item in pending})], result=result)
 
 
 def read(path):

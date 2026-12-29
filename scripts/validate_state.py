@@ -1,5 +1,6 @@
 """Validate project state, retro/evolution routing records, and production gates."""
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ if __package__:
 else:
     from check_revision import read
 
-PHASES = {"rough", "director", "motion", "motion_design", "edit", "engineering", "revision",
+PHASES = {"rough", "director", "motion", "motion_design", "packaging", "edit", "engineering", "revision",
           "creative_review", "review", "acceptance", "evolve", "done"}
 CAUSES = {"not_read", "not_executed", "overwritten", "wrong_version", "tool_gap", "rule_conflict", "unknown"}
 DESTINATIONS = {
@@ -57,6 +58,8 @@ def validate_state(data):
         raise ValueError("source_gaps must be an array")
     if "plan_basis" in data and not isinstance(data["plan_basis"], dict):
         raise ValueError("plan_basis must be an object")
+    if "audience_text" in data and not isinstance(data["audience_text"], dict):
+        raise ValueError("audience_text must be an object")
 
 
 def validate_retro(data):
@@ -139,6 +142,92 @@ def read_plan(data, root):
     return intents
 
 
+def file_sha(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_engineering_checks(data, root):
+    config = data.get("engineering_checks")
+    if not isinstance(config, dict):
+        raise ValueError("missing engineering_checks")
+    reports = {}
+    draft_path = data.get("jianying_draft")
+    for name in ("alpha", "timeline_assets", "jianying", "delivery_consistency"):
+        entry = config.get(name)
+        if not isinstance(entry, dict) or type(entry.get("applicable")) is not bool:
+            raise ValueError(f"missing engineering check: {name}")
+        if not entry["applicable"]:
+            if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+                raise ValueError(f"missing reason for unused check: {name}")
+            if draft_path and name in ("jianying", "delivery_consistency"):
+                raise ValueError(f"draft requires {name}")
+            continue
+        if not isinstance(entry.get("report"), str) or not entry["report"].strip():
+            raise ValueError(f"missing engineering report: {name}")
+        report_file = root / entry["report"]
+        if file_sha(report_file) != entry.get("report_sha256"):
+            raise ValueError(f"engineering report hash mismatch: {name}")
+        report = read(report_file)
+        if not isinstance(report, dict) or report.get("result") != "pass":
+            raise ValueError(f"engineering check not passed: {name}")
+        reports[name] = report
+
+    # A report digest alone cannot detect an overwritten movie or source asset.
+    current = {}
+    if "jianying" in reports:
+        if not draft_path:
+            raise ValueError("missing jianying_draft")
+        if __package__:
+            from .snapshot_jianying import snapshot
+        else:
+            from snapshot_jianying import snapshot
+        draft = read(root / draft_path)
+        snap = reports["jianying"]
+        if snapshot(draft, snap.get("render_source_sha256"), snap.get("mp4_sha256")) != snap:
+            raise ValueError("Jianying draft or linked media changed")
+        media = {m["id"]: Path(m["path"]).resolve() for m in draft["materials"]["videos"]}
+        current = {path: snap["media_sha256"][key] for key, path in media.items()}
+        for track in draft["tracks"]:
+            label = (track.get("name") or "").strip().upper().split(" ", 1)[0]
+            kind = {"V1": "timeline_assets", "V2": "alpha"}.get(label)
+            if kind and track.get("type") == "video" and track["segments"]:
+                slots = reports.get(kind, {}).get("assets" if kind == "alpha" else "clips", [])
+                checked = {Path(item["path"]).resolve() for item in slots}
+                if any(media[seg["material_id"]] not in checked for seg in track["segments"]):
+                    raise ValueError(f"incomplete {kind} coverage")
+    for name, key in (("alpha", "assets"), ("timeline_assets", "clips")):
+        if name not in reports:
+            continue
+        report = reports[name]
+        if not isinstance(report.get(key), list) or not report[key]:
+            raise ValueError(f"empty {name} report")
+        if name == "timeline_assets":
+            if report.get("manifest_sha256") != file_sha(report["manifest"]):
+                raise ValueError("timeline manifest changed")
+            if draft_path and report.get("draft_sha256") != file_sha(root / draft_path):
+                raise ValueError("timeline not checked against current draft")
+        for item in report[key]:
+            path = Path(item["path"]).resolve()
+            actual = current.get(path) if draft_path else file_sha(path)
+            if not actual or item.get("result") != "pass" or item.get("sha256") != actual:
+                raise ValueError(f"stale {name} asset: {path.name}")
+            if name == "alpha" and (item.get("violations") or item.get("unverified")
+                                    or not item.get("low_alpha_pixels")):
+                raise ValueError("incomplete alpha scan")
+    if "delivery_consistency" in reports:
+        pair = reports["delivery_consistency"]
+        snap = reports.get("jianying", {})
+        if (not pair.get("frames") or any(f.get("result") != "pass" for f in pair["frames"])
+                or pair.get("snapshot_sha256") != config["jianying"].get("report_sha256")
+                or not pair.get("render_source_sha256")
+                or pair["render_source_sha256"] != snap.get("render_source_sha256")
+                or pair.get("mp4_sha256") != snap.get("mp4_sha256")
+                or pair.get("mp4_sha256") != file_sha(root / data["creative_review"]["video"])):
+            raise ValueError("dual delivery evidence does not match screened movie and draft")
+    return {name: "pass" if name in reports else "not_applicable" for name in config}
+
+
 def check_gate(data, target, state_path=None):
     validate_state(data)
     if target not in GATE_TARGETS:
@@ -176,6 +265,17 @@ def check_gate(data, target, state_path=None):
         missing.append({"gate": "plan_basis", "reason": str(exc), "next_phase": "director"})
 
     if target != "sample":
+        if "phase_handoffs" in data or "visual_execution_plan" in data:
+            try:
+                if __package__:
+                    from .phase_handoff import verify
+                else:
+                    from phase_handoff import verify
+                verify(data, root)
+                passed.append("phase_handoffs")
+            except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
+                missing.append({"gate": "phase_handoffs", "reason": str(exc), "next_phase": "packaging"})
+
         # A boolean or an arbitrary path is never proof of an independent review.
         if __package__:
             from .check_creative_review import verify_release
@@ -190,6 +290,39 @@ def check_gate(data, target, state_path=None):
         except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
             missing.append({"gate": "creative_review_confirmed", "reason": str(exc),
                             "next_phase": "creative_review"})
+
+        entry = gates.get("engineering_confirmed")
+        if not isinstance(entry, dict) or entry.get("confirmed") is not True:
+            missing.append({"gate": "engineering_confirmed", "reason": "not_confirmed",
+                            "next_phase": "engineering"})
+        else:
+            try:
+                verify_engineering_checks(data, root)
+                passed.append("engineering_confirmed")
+            except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
+                missing.append({"gate": "engineering_confirmed", "reason": str(exc),
+                                "next_phase": "engineering"})
+
+        entry = gates.get("audience_text_confirmed")
+        audience = data.get("audience_text", {})
+        if not isinstance(entry, dict) or entry.get("confirmed") is not True:
+            missing.append({"gate": "audience_text_confirmed", "reason": "not_confirmed",
+                            "next_phase": "packaging"})
+        elif not isinstance(audience, dict) or not isinstance(audience.get("source"), str) or not isinstance(audience.get("report"), str):
+            missing.append({"gate": "audience_text_confirmed", "reason": "missing_source_or_report",
+                            "next_phase": "packaging"})
+        else:
+            try:
+                if __package__:
+                    from .check_audience_text import verify_report
+                else:
+                    from check_audience_text import verify_report
+                for item in [audience, *audience.get("additional", [])]:
+                    verify_report(root / item["report"], root / item["source"])
+                passed.append("audience_text_confirmed")
+            except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
+                missing.append({"gate": "audience_text_confirmed", "reason": str(exc),
+                                "next_phase": "packaging"})
 
     return dict(result="fail" if missing else "pass", target=target, version=data["version"],
                 passed_gates=passed, missing_gates=missing)
