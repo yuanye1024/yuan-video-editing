@@ -310,10 +310,34 @@ class ProductionGateAndEvolveTests(unittest.TestCase):
             r4 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "retro", str(p)], capture_output=True, text=True)
             self.assertEqual(r4.returncode, 0, r4.stderr)
 
+            # 3-layer root-cause governance: execution_miss cannot use redline_or_principle,
+            # but can be fixed via structure_and_workflow (redesign_workflow_or_architecture) or script_control
+            bad_layer = dict(good_miss, fix_layer="redline_or_principle")
+            p.write_text(json.dumps(bad_layer, ensure_ascii=False))
+            r5 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "retro", str(p)], capture_output=True, text=True)
+            self.assertEqual(r5.returncode, 2)
+
+            good_struct = dict(
+                bad_miss,
+                fix_layer="structure_and_workflow",
+                absorption_action="redesign_workflow_or_architecture",
+                destination="stage_card",
+            )
+            p.write_text(json.dumps(good_struct, ensure_ascii=False))
+            r6 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "retro", str(p)], capture_output=True, text=True)
+            self.assertEqual(r6.returncode, 0, r6.stderr)
+
+            good_script = dict(good_miss, fix_layer="script_control")
+            p.write_text(json.dumps(good_script, ensure_ascii=False))
+            r7 = subprocess.run([sys.executable, str(SCRIPTS / "validate_state.py"), "retro", str(p)], capture_output=True, text=True)
+            self.assertEqual(r7.returncode, 0, r7.stderr)
+
     def test_evolve_card_and_manifest_registered(self):
         card = (ROOT / "cards/evolve.md").read_text()
         for sec in ("## 输入", "## 读取边界", "## 必须完成", "## 输出", "## 放行条件", "## 停止条件"):
             self.assertIn(sec, card)
+        for phrase in ("先列完整问题账单", "结构与流程优化", "脚本控制", "最小红线或判断原则"):
+            self.assertIn(phrase, card)
         from scripts.context_manifest import build
         m = build("evolve")
         self.assertIn("cards/evolve.md", "\n".join(x["path"] for x in m["modules"]))

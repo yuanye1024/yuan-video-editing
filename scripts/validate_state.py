@@ -22,16 +22,19 @@ ROOT_CAUSES = {
     "execution_miss", "new_thinking_dimension", "concrete_pattern_asset",
     "engineering_guard_or_material", "one_off_or_scaffold",
 }
+FIX_LAYERS = {"structure_and_workflow", "script_control", "redline_or_principle"}
 TARGET_ROLES = {
     "yuan-director", "yuan-video-editing", "yuan-visual-library",
     "yuan-scriptwriting", "harness_script", "project_state_or_07",
 }
 ABSORPTION_ACTIONS = {
-    "promote_to_machine_check", "add_card_slot", "fix_manifest_read_path",
+    "redesign_workflow_or_architecture", "promote_to_machine_check", "add_card_slot", "fix_manifest_read_path",
     "merge_into_existing_clause", "store_as_library_asset",
     "update_material_pool", "update_learning_ledger", "retire_scaffold", "keep_in_case",
 }
-EXECUTION_MISS_ACTIONS = {"promote_to_machine_check", "add_card_slot", "fix_manifest_read_path"}
+EXECUTION_MISS_ACTIONS = {
+    "redesign_workflow_or_architecture", "promote_to_machine_check", "add_card_slot", "fix_manifest_read_path",
+}
 
 
 def validate_state(data):
@@ -77,6 +80,7 @@ def validate_retro(data):
     if "trigger" in data and data["trigger"] not in TRIGGERS:
         raise ValueError("invalid retro trigger")
     root_cause = data.get("root_cause")
+    fix_layer = data.get("fix_layer")
     target_role = data.get("target_role")
     action = data.get("absorption_action")
 
@@ -84,17 +88,29 @@ def validate_retro(data):
         raise ValueError("blind text rule append is forbidden; merge into existing clause or promote to machine check")
     if root_cause is not None and root_cause not in ROOT_CAUSES:
         raise ValueError("invalid root_cause")
+    if fix_layer is not None and fix_layer not in FIX_LAYERS:
+        raise ValueError("invalid fix_layer")
     if target_role is not None and target_role not in TARGET_ROLES:
         raise ValueError("invalid target_role")
     if action is not None and action not in ABSORPTION_ACTIONS:
         raise ValueError("invalid absorption_action")
 
-    # Enforce anti-bloat and role routing invariants when evolution fields are supplied.
+    # Enforce anti-bloat, 3-layer root-cause governance, and role routing invariants.
     if root_cause == "execution_miss" or (data["cause"] in {"not_executed", "not_read", "overwritten"} and action is not None):
+        if fix_layer == "redline_or_principle":
+            raise ValueError(
+                "execution_miss cannot be resolved with redline_or_principle; use structure_and_workflow or script_control"
+            )
         if action not in EXECUTION_MISS_ACTIONS:
             raise ValueError(
-                "execution_miss cannot be resolved by adding prose; use promote_to_machine_check, add_card_slot, or fix_manifest_read_path"
+                "execution_miss cannot be resolved by adding prose; use redesign_workflow_or_architecture, promote_to_machine_check, add_card_slot, or fix_manifest_read_path"
             )
+    if fix_layer == "script_control" and action is not None and action not in {"promote_to_machine_check", "fix_manifest_read_path"}:
+        raise ValueError("script_control fix_layer requires promote_to_machine_check or fix_manifest_read_path")
+    if fix_layer == "structure_and_workflow" and action is not None and action not in {
+        "redesign_workflow_or_architecture", "add_card_slot", "fix_manifest_read_path", "merge_into_existing_clause"
+    }:
+        raise ValueError("structure_and_workflow fix_layer must redesign workflow/architecture, add card slot, fix manifest, or refactor existing clause")
     if root_cause == "concrete_pattern_asset":
         if target_role is not None and target_role != "yuan-visual-library":
             raise ValueError("concrete_pattern_asset must route to yuan-visual-library, not director or editing rules")
@@ -103,8 +119,8 @@ def validate_retro(data):
     if root_cause == "new_thinking_dimension":
         if target_role is not None and target_role not in {"yuan-director", "yuan-scriptwriting"}:
             raise ValueError("new_thinking_dimension must route to yuan-director or yuan-scriptwriting")
-        if action is not None and action not in {"merge_into_existing_clause", "update_learning_ledger"}:
-            raise ValueError("new_thinking_dimension must merge into existing clause or learning ledger")
+        if action is not None and action not in {"redesign_workflow_or_architecture", "merge_into_existing_clause", "update_learning_ledger"}:
+            raise ValueError("new_thinking_dimension must redesign workflow, merge into existing clause, or update learning ledger")
 
 
 GATE_TARGETS = ("sample", "batch_production", "full_expansion", "delivery")
