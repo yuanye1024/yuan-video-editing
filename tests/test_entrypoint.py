@@ -23,6 +23,21 @@ class EntrypointTests(unittest.TestCase):
         self.assertNotIn('references/01-粗剪规则.md', paths('director'))
         self.assertNotIn('cards/review.md', paths('rough'))
 
+    def test_state_selects_context_for_current_workflow(self):
+        from tempfile import TemporaryDirectory
+        from scripts.context_manifest import build
+        with TemporaryDirectory() as folder:
+            state = Path(folder) / "state.json"
+            for version in (1, 2):
+                state.write_text('{"workflow_version": %d}' % version)
+                for phase in ("rough", "director", "packaging", "engineering"):
+                    modules = {Path(x["path"]).name for x in build(phase, state)["modules"]}
+                    self.assertEqual("context_health.md" in modules, version == 1)
+                    self.assertIn(state.name, modules)
+                    self.assertNotIn("creative_review.md", modules)
+                with self.assertRaises(ValueError):
+                    build("creative_review", state)
+
     def test_context_manifest_uses_phase_allowlist(self):
         from scripts.context_manifest import build
         result = build('director')

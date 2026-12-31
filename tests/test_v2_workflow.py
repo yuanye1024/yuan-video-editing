@@ -8,7 +8,9 @@ from pathlib import Path
 
 import jsonschema
 
+from scripts.arrange import bind as bind_inputs
 from scripts.arrange import profile, query, read
+from scripts import materials
 from scripts.library_lifecycle import empty_ledger, record
 from scripts.reference_inventory import trusted
 from scripts.scan_reference_inputs import scan
@@ -199,6 +201,75 @@ class V2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sole segment"):
             validate(self.plan)
 
+    def test_partial_sample_keeps_unscoped_gap(self):
+        self.state["sample_segments"] = ["A"]
+        self.state["source_gaps"] = [{"segment_id": "B", "reason": "未录"}]
+        self.assertEqual(self.gate()["result"], "pass")
+        for gap in ("结果没录", {"segment_id": "unknown"}, {"reason": "没录"}):
+            self.state["source_gaps"] = [gap]
+            self.assertIn("source_gap_resolved", str(self.gate()))
+
+    def test_three_way_sources_and_actual_draft_values(self):
+        section = self.plan["segments"][1]
+        section["selected_method"] = "E2"
+        source = section["evidence"]
+        save(self.root / "plan.json", self.plan)
+        self.assertIn("缺逐家结果", str(self.gate()))
+        self.state["sample_segments"] = ["A"]
+        self.assertEqual(self.gate()["result"], "pass")
+        self.state["sample_segments"] = ["B"]
+        source.update(results={}, state="source", event="甲", claims=[])
+        events, clips = [], {}
+        self.draft["materials"]["texts"] = []
+        shot = self.execution["shots"][1]
+        shot.update(result_clips=clips, facts=[])
+        for n, name in enumerate("甲乙丙", 1):
+            path = self.root / name
+            path.write_bytes(b"x" * n)
+            events.append(dict(id=name, subject=name, state="source", scope="本次", role="result",
+                               source=name, start=0, end=1, display=f"{n} B", metric="bytes"))
+            source["results"][name] = name
+            clips[name] = name
+            self.draft["materials"]["texts"].append(dict(id=name, content=dict(text=f"{name} {n} B")))
+            placement = dict(id=name, material_id=name, target_timerange=dict(start=500000, duration=500000))
+            self.draft["tracks"].append(dict(type="text", segments=[placement]))
+            shot["placements"].append(dict(id=name, material_id=name, frames=[5, 10]))
+
+        def bind():
+            save(self.root / "events.json", events)
+            self.packet = rough(self.root, self.state["rough"])
+            self.plan["rough_sha256"] = self.packet["sha256"]
+            save(self.root / "plan.json", self.plan)
+            self.execution["director_sha256"] = sha(self.root / "plan.json")
+
+        def check():
+            save(self.root / "draft.json", self.draft)
+            self.execution["draft_sha256"] = sha(self.root / "draft.json")
+            check_execution(self.state, self.root, self.plan, self.packet, self.execution)
+
+        bind()
+        self.assertEqual(self.gate()["result"], "pass")
+        check()
+        result = bind_inputs(self.file, "B")
+        self.assertEqual([r["label"] for r in result["inputs"]], ["甲 1 B", "乙 2 B", "丙 3 B"])
+        self.assertNotIn("segments", result)
+        for key, value, reason in [("subject", "甲", "同题"), ("scope", "另一题", "同题"),
+                                   ("source", "甲", "重用"), ("role", "loading", "实际输出"),
+                                   ("display", "9 B", "字节数")]:
+            original = events[1][key]
+            events[1][key] = value
+            bind()
+            self.assertIn(reason, str(self.gate()))
+            events[1][key] = original
+        bind()
+        del clips["乙"]
+        with self.assertRaisesRegex(ValueError, "未装入横评结果 乙"):
+            check()
+        clips["乙"] = "乙"
+        self.draft["materials"]["texts"][1]["content"]["text"] = "乙 23 B"
+        with self.assertRaisesRegex(ValueError, "上屏文字"):
+            check()
+
     def test_changed_recording_or_stale_approval(self):
         self.state["gates"]["storyboard_confirmed"]["plan_sha256"] = "stale"
         self.assertIn("out of date", str(self.gate("batch_production")))
@@ -382,6 +453,62 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(result[0]["options"][0]["origin"], resource["origin"])
         self.assertNotIn("J4", [m["id"] for m in result])
         self.assertEqual(query(data, "请复制提示词")["choices"][0]["options"], [])
+
+    def test_compare_recording_windows(self):
+        event = dict(state="output", scope="同题", source="take.mp4")
+        packet = dict(events={
+            "one": dict(event, subject="A", start=0, end=1),
+            "two": dict(event, subject="B", start=1, end=2),
+        })
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "take.mp4"
+            path.write_bytes(b"test")
+            packet["files"] = {"source:" + str(path): sha(path)}
+            section = dict(quote_range="两款工具哪家好", evidence=dict(
+                status="confirmed", event="one", state="output", scope="同题",
+                results={"A": "one", "B": "two"}))
+            result = materials.comparison(section, packet, root)
+            span = dict(start=0, duration=2000000)
+            segment = dict(target_timerange=span, source_timerange=span)
+            clip = (segment, dict(path=str(path)), dict(type="video"))
+            materials.check_result("B", result["B"], clip, 30, 30, root)
+            with self.assertRaisesRegex(ValueError, "结果时段"):
+                materials.check_result("B", result["B"], clip, 29, 30, root)
+            segment["visible"] = False
+            with self.assertRaisesRegex(ValueError, "未在指定时间显示"):
+                materials.check_result("B", result["B"], clip, 30, 30, root)
+            section["quote_range"] = "三个工具做同一道题"
+            with self.assertRaisesRegex(ValueError, "需要 3 份"):
+                materials.comparison(section, packet, root)
+            section["quote_range"] = "哪一家更好"
+            packet["events"]["two"]["start"] = 0.5
+            with self.assertRaisesRegex(ValueError, "重用"):
+                materials.comparison(section, packet, root)
+
+    def test_asset_descriptions_are_not_evidence(self):
+        m = dict(recent=False, cold=False, signature=False, assets=[])
+        data = dict(moves={k: dict(m, id=k) for k in ("E2", "F1", "E1", "C2", "C3")},
+                    resources={}, kits={})
+        line = "三个工具做同一道题，哪家效果更好？"
+        for assets in ("只有A的结果，没有B、C", "只有A和B的结果", "只有A", "只有一份结果", "仅有两份", "还缺一家",
+                       "三份结果，但不是同一道题", "只有加载中画面，没有结果页"):
+            with self.subTest(assets=assets):
+                r = query(data, line, assets)
+                self.assertFalse(r["choices"])
+                self.assertEqual(r["blocked"][0]["id"], "E2")
+                self.assertTrue(r["blocked"][0]["alternative"])
+        self.assertIn("B、C", str(query(data, line, "只有A的结果，没有B、C")["blocked"]))
+        self.assertEqual(query(data, line, "三份结果")["choices"][0]["fit"], "reported")
+        self.assertEqual(query(data, line)["choices"][0]["fit"], "unknown")
+        with_result = query(data, "哪一家更好，三家横评", "三份结果，没有背景音乐")
+        self.assertEqual(with_result["choices"][0]["fit"], "reported")
+        self.assertEqual(query(data, "两款工具哪家更好", "两份结果")["choices"][0]["fit"], "reported")
+        self.assertFalse(query(data, "处理完毕，结果名单一共23人", "只有加载中画面，没有结果页")["choices"])
+        self.assertFalse(query(data, "改之前和改之后对比", "只有新版截图")["choices"])
+        self.assertFalse(query(data, "一键跑完", "只有输入，没有输出")["choices"])
+        self.assertTrue(query(data, "复制提示词", "只有输入，没有输出")["choices"])
+        self.assertFalse(query(data, "这句是铺垫", "没有三份结果，只有输入")["choices"])
 
     def test_query_not_forced(self):
         m = dict(recent=False, cold=False, signature=False, assets=[])

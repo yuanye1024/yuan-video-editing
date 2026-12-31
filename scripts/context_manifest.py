@@ -30,6 +30,8 @@ def build(phase, project_state=None):
         state = Path(project_state).resolve()
         if not state.is_file():
             raise ValueError(f"missing project state {state}")
+        if json.loads(state.read_text()).get("workflow_version", 1) == 2:
+            paths = [path for path in paths if path != ROOT / HEALTH]
         paths.append(state)
     entries = []
     for path in paths:

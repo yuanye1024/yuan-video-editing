@@ -71,6 +71,13 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("unknown state of evidence")
         else:
             _text(evidence.get("reason"), f"{prefix}.evidence.reason")
+        if "results" in evidence:
+            results = evidence["results"]
+            if evidence["status"] != "confirmed" or not isinstance(results, dict) or len(results) < 2:
+                raise ValueError(f"{prefix}.evidence.results requires confirmed comparisons")
+            for name, event in results.items():
+                _text(name, "comparison subject")
+                _text(event, "comparison event")
         candidates = segment.get("method_candidates", [])
         if not isinstance(candidates, list) or len(candidates) > 3:
             raise ValueError(f"{prefix}.method_candidates accepts at most 3 items")

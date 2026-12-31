@@ -36,6 +36,12 @@ python scripts/verify_build.py STATE --target delivery --details
 
 ### 编排库与换槽
 
+查询返回 choices 和 blocked。文字里的素材数量只作线索，明确缺少的结果放在 blocked，附缺口和可先拍的部分。未核实的建议可供构思，不能作为实证。只按口播选招，避免把“没有素材”里的关键词当成正面依据。示意和原创仍可自由设计。
+
+实测横评选 E2 时，在导演段的 evidence.results 写对象到时刻表 ID 的映射，如 {"甲":"r1","乙":"r2","丙":"r3"}，event 引用其中之一。不限于三家，数量按本句和实际对象核对。其他实测对比也可直接用 results。只提问或解释原理可用 illustrative，不挂实测结果。每条事件的 subject 对应名字，scope 是共同输入和条件，state 用 output 或明确为结果的静态 source（role 为 result）。同一份录屏可指向不同结果时段。静态数值用 display 写明完整上屏值，可选 metric 为 bytes 时直接按原文件大小核对，如 250 B。换料先更新粗剪摘要。
+
+bind 只取指定段，先核对本版底片、全部时刻表摘要及对应原件，再返回对象、渲染文字、源文件和时段。它不改变审批状态，也不替代 sample。默认交工程时，精剪在举证镜的 result_clips 里用相同的名字关联剪映片段 ID。静态数字用可编辑文字，按“名字 空格 数值”整行回读，原图或录屏用真实素材轨。可分镜交代，合起来覆盖全部对象。缺料对所在段生效，不限制无关样段。该检查核文件、字面值和时段，源头是否真是同题、是否可读仍由人审。
+
 只在刷新外部库时执行首四条。外部来源清单在 [reference_inventory.py](reference_inventory.py)，新增来源先核实作者和实际路径。命令不搜索个人片库。不递归读取剪映主目录或工程子草稿。windows 按半秒取帧，最大变化窗口只作定位，不算实际切镜。模板按文件摘要去重，只读明文。剪映实际加载、缓存重绑和原片同帧比对不在结构检查内。
 
 ~~~sh
@@ -44,6 +50,7 @@ python scripts/reference_windows.py
 python scripts/native_snippet.py batch
 python scripts/arrange.py build
 python scripts/arrange.py query "同样的提示词，三家谁做得好" --assets "三份结果" --skin 大师
+python scripts/arrange.py bind STATE 横评段ID
 python scripts/arrange.py compose shot.json --out shot.mp4
 ~~~
 

@@ -11,6 +11,7 @@ if __package__:
         check_motion_evidence,
         check_revision,
         check_subtitles,
+        materials,
         shot_geometry,
         validate_state,
     )
@@ -20,6 +21,7 @@ else:
     import check_motion_evidence
     import check_revision
     import check_subtitles
+    import materials
     import shot_geometry
     import validate_state
     from prepare_visual_review import prepare, probe
@@ -123,7 +125,10 @@ def proof_shots(plan, execution):
         selected = (
             linked
             if len(linked) == 1
-            else [s for s in linked if s.get("evidence_clip") or s.get("proof") is True]
+            else [
+                s for s in linked
+                if s.get("evidence_clip") or s.get("result_clips") or s.get("proof") is True
+            ]
         )
         require(selected, "segment lacks evidence shot " + segment["id"])
         ids.update(s["id"] for s in selected)
@@ -250,6 +255,8 @@ def check_execution(state, root, plan, packet, execution):
     ranges = {r["id"]: (r["start_frame"], r["end_frame"]) for r in manifest["ranges"]}
     sections = {s["id"]: s for s in plan["segments"]}
     report = []
+    comparisons = {k: materials.comparison(s, packet, root) for k, s in sections.items()}
+    shown = {k: set() for k in sections}
     for shot in execution["shots"]:
         key = shot["id"]
         start, stop = ranges[key]
@@ -298,7 +305,15 @@ def check_execution(state, root, plan, packet, execution):
                 ev["state"] == source["state"] and ev["scope"] == source["scope"],
                 "claim scope mismatch " + key,
             )
-            if actual and ev["state"] != "source":
+            results = comparisons[section["id"]]
+            if actual and results:
+                links = shot.get("result_clips")
+                require(isinstance(links, dict) and links, "missing result clips " + key)
+                for name, uid in links.items():
+                    require(name in results and uid in mapped, "unknown result clip " + name)
+                    materials.check_result(name, results[name], mapped[uid], action, fps, root)
+                    shown[section["id"]].add(name)
+            elif actual and ev["state"] != "source":
                 seg, mat, track = mapped[shot["evidence_clip"]]
                 tm = seg["target_timerange"]
                 st = seg["source_timerange"]
@@ -327,6 +342,10 @@ def check_execution(state, root, plan, packet, execution):
                 "fact mismatch " + key,
             )
         report.append(dict(id=key, offset_frames=offset, facts=facts))
+    if actual:
+        for segment, results in comparisons.items():
+            missing = sorted(set(results) - shown[segment])
+            require(not missing, "未装入横评结果 " + "、".join(missing))
     if packet["issues"]["redactions"]:
         geometry = execution.get("checks", {}).get("geometry", {})
         rows = geometry.get("shots", [])
@@ -380,6 +399,7 @@ def verify(state, root, target):
         require(quote and quote in packet["transcript"], "quote not in rough cut " + key)
         e = s["evidence"]
         require(e["status"] in ("confirmed", "illustrative"), "unresolved source " + key)
+        materials.comparison(s, packet, root)
         if e["status"] == "confirmed":
             event = packet["events"].get(e["event"])
             require(
@@ -388,7 +408,7 @@ def verify(state, root, target):
             )
     if target != "sample":
         require(
-            state["gates"]["storyboard_confirmed"].get("plan_sha256")
+            state.get("gates", {}).get("storyboard_confirmed", {}).get("plan_sha256")
             == sha(root / state["director_plan"]),
             "storyboard approval out of date",
         )

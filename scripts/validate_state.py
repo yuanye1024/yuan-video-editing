@@ -280,17 +280,29 @@ def check_gate(data, target, state_path=None):
         required.extend(["storyboard_confirmed", "keyframe_sample_confirmed"])
     if target in ("full_expansion", "delivery"):
         required.append("opening_sample_confirmed")
+    missing, passed = [], []
+    known = {}
+    try:
+        known = read_plan(data, root)
+        passed.append("plan_basis")
+    except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
+        missing.append({"gate": "plan_basis", "reason": str(exc), "next_phase": "director"})
+
     bindings = {}
     if data.get("creative_replan_required"):
         bindings["creative_replan_confirmed"] = data.get("plan_basis")
     if data.get("source_gaps"):
         scope = data.get("sample_segments") if v2 and target=="sample" else None
-        gaps = [gap for gap in data["source_gaps"] if not scope or
-                (gap.get("segment_id") if isinstance(gap,dict) else gap) in scope]
+        # Only an identified, unrelated segment may be skipped for a partial sample.
+        gaps = list(data["source_gaps"])
+        if scope:
+            def relevant(gap):
+                name = gap.get("segment_id") if isinstance(gap, dict) else gap
+                return not isinstance(name, str) or name not in known or name in scope
+            gaps = [gap for gap in gaps if relevant(gap)]
         if gaps:
             bindings["source_gap_resolved"] = gaps
 
-    missing, passed = [], []
     for name in [*required, *bindings]:
         entry = gates.get(name)
         fields = ("evidence", "range" if name == "opening_sample_confirmed" else "artifact")
@@ -302,12 +314,6 @@ def check_gate(data, target, state_path=None):
             missing.append({"gate": name, "reason": "missing_or_stale_basis"})
         else:
             passed.append(name)
-
-    try:
-        read_plan(data, root)
-        passed.append("plan_basis")
-    except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
-        missing.append({"gate": "plan_basis", "reason": str(exc), "next_phase": "director"})
 
     if v2 and "plan_basis" in passed:
         if __package__:

@@ -33,10 +33,14 @@
           "intent": false,
           "evidence": {
             "type":"object", "required":["status"],
-            "properties":{"status":{"enum":["confirmed","pending","source_gap","illustrative"]}},
+            "properties":{
+              "status":{"enum":["confirmed","pending","source_gap","illustrative"]},
+              "results":{"type":"object","minProperties":2,"propertyNames":{"minLength":1},
+                         "additionalProperties":{"type":"string","minLength":1}}
+            },
             "if":{"properties":{"status":{"const":"confirmed"}}},
             "then":{"required":["event","scope","state"]},
-            "else":{"required":["reason"]}
+            "else":{"required":["reason"],"not":{"required":["results"]}}
           },
           "method_candidates": {"type": "array", "maxItems": 3},
           "selected_method": {"type": ["string", "null"]},

@@ -11,12 +11,12 @@ from urllib.parse import quote
 
 if __package__:
     from . import library_lifecycle as life
-    from . import motifs
+    from . import materials, motifs
     from .reference_inventory import OUTPUT, digest, draft_roots, probe, trusted
     from .reference_inventory import sources as allowed_sources
 else:
     import library_lifecycle as life
-    import motifs
+    import materials, motifs
     from reference_inventory import OUTPUT, digest, draft_roots, probe, trusted
     from reference_inventory import sources as allowed_sources
 
@@ -364,16 +364,19 @@ def query(data, sentence, assets="", skin="", include_cold=False, history=()):
     skin = SKINS.get(skin, skin)
     if skin and skin not in data["kits"] and skin != "wireframe":
         raise ValueError("未找到风格 " + skin)
-    choices = []
+    choices, blocked = [], []
     for key, m in data["moves"].items():
         if m["cold"] and not include_cold:
             continue
         pattern = motifs.PATTERNS[key]
         cues = set(re.findall(pattern, sentence, re.I))
-        extra = set(re.findall(pattern, assets, re.I))
-        if not cues and not (extra and sentence.strip()):
+        if not cues:
             continue
-        score = 4 * len(cues) + 2 * len(extra)
+        fit, reason, alternative = materials.assess(key, sentence, assets)
+        if fit == "missing":
+            blocked.append(dict(id=key, name=m.get("name", key), reason=reason, alternative=alternative))
+            continue
+        score = 4 * len(cues) + (2 if fit == "reported" else 0)
         if (
             key == "E1"
             and re.search("之前|以前|原来|原版|改前", sentence)
@@ -381,7 +384,7 @@ def query(data, sentence, assets="", skin="", include_cold=False, history=()):
         ):
             score += 8
         if key == "E2" and re.search(
-            "三份|三家|横评|哪家|哪款|哪一个|哪个|多家|同题", sentence + assets
+            "三份|三家|横评|哪家|哪款|哪一个|哪个|多家|同题", sentence
         ):
             score += 7
         if key == "D3" and cues:
@@ -395,24 +398,68 @@ def query(data, sentence, assets="", skin="", include_cold=False, history=()):
             note.append("最近三期用过")
         if list(history)[-2:] == [key, key] and not m["signature"]:
             note.append("本期连续第三次，留意重复")
-        choices.append((bool(note), -score, key, note))
+        choices.append((bool(note), -score, key, fit, note))
     results = []
-    for _, _, key, note in sorted(choices)[:3]:
+    for _, _, key, fit, note in sorted(choices)[:3]:
         m = data["moves"][key]
         items = [dict(id=a, **data["resources"][a]) for a in m["assets"]]
         if key == "D3":
             items.extend(props_for(data, sentence + assets))
-        results.append(dict(m, options=items, notes=note, card="moves/" + key + "/card.md"))
+        results.append(dict(m, fit=fit, options=items, notes=note, card="moves/" + key + "/card.md"))
+    fallback = "可自由原创" if results else "无合适候选，直接原创"
+    if not results and blocked:
+        fallback = blocked[0]["alternative"]
     return dict(
         choices=results,
+        blocked=blocked,
         skin=data["kits"].get(skin),
         rhythm=[
             r["path"]
             for r in data["resources"].values()
             if r["role"] == "整片节奏" and skin in r["styles"]
         ],
-        fallback="可自由原创" if results else "无合适候选，直接原创",
+        fallback=fallback,
     )
+
+
+def bind(path, segment_id):
+    """Send the editor one checked comparison, never the rest of the project."""
+    if __package__:
+        from . import validate_director_plan, verify_build
+    else:
+        import validate_director_plan, verify_build
+    root = path.resolve().parent
+    state = read(path)
+    plan_path = root / state["director_plan"]
+    digest = verify_build.sha(plan_path)
+    plan = read(plan_path)
+    validate_director_plan.validate(plan)
+    if (state.get("workflow_version") != 2 or plan["version"] != state["version"]
+            or plan["plan_basis"] != state["plan_basis"]):
+        raise ValueError("导演方案与当前项目版本不符")
+    section = next((s for s in plan["segments"] if s["id"] == segment_id), None)
+    if not section:
+        raise ValueError("找不到段落 " + segment_id)
+    packet = verify_build.rough(root, state["rough"])
+    if plan["rough_sha256"] != packet["sha256"]:
+        raise ValueError("底片或结果已变动，请重新核对")
+    quote = verify_build.check_subtitles.normalize_text(section["quote_range"])
+    if not quote or quote not in packet["transcript"]:
+        raise ValueError("本段口播与底片不符")
+    results = materials.comparison(section, packet, root)
+    if not results:
+        raise ValueError("此段未绑定实测对比结果")
+    inputs = []
+    for name, event in results.items():
+        source = root / event["source"]
+        inputs.append(dict(subject=name, event=event["id"], source=str(source),
+                           sha256=packet["files"]["source:" + str(source)],
+                           start=event["start"], end=event["end"], state=event["state"],
+                           label=f'{name} {event["display"]}' if event.get("display") else name))
+    if digest != verify_build.sha(plan_path) or read(path) != state:
+        raise ValueError("取件过程中版本已变化")
+    return dict(version=state["version"], segment_id=segment_id, scope=section["evidence"]["scope"],
+                director_sha256=digest, inputs=inputs)
 
 
 def main():
@@ -425,6 +472,9 @@ def main():
     q.add_argument("--skin", default="")
     q.add_argument("--include-cold", action="store_true")
     q.add_argument("--history", nargs="*", default=[])
+    b = sub.add_parser("bind")
+    b.add_argument("state", type=Path)
+    b.add_argument("segment")
     c = sub.add_parser("compose")
     c.add_argument("spec", type=Path)
     c.add_argument("--out", type=Path, required=True)
@@ -433,6 +483,11 @@ def main():
     a = parser.parse_args()
     if a.action == "build":
         result = build()
+    elif a.action == "bind":
+        try:
+            result = bind(a.state, a.segment)
+        except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            parser.error(str(exc))
     elif a.action == "compose":
         if __package__:
             from .compose import compose

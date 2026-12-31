@@ -20,6 +20,8 @@
           "action_frame": {"type":"integer","minimum":0},
           "start_frame": {"type":"integer","minimum":0},
           "end_frame": {"type":"integer","minimum":1},
+          "result_clips": {"type":"object","minProperties":1,"propertyNames":{"minLength":1},
+                           "additionalProperties":{"type":"string","minLength":1}},
           "placements": {"type":"array","items":{"type":"object","required":["id","material_id","frames"]}},
           "intent": {"type": "string", "minLength": 1},
           "visual_mode": {"enum": ["static_reading", "real_action", "camera_motion", "focus_transition", "mixed"]},
