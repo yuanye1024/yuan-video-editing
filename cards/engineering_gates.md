@@ -7,6 +7,8 @@
 - 剪映 `draft_content.json`
 - MP4 报告、剪映快照和同帧对照图
 
+v2 以实际草稿文件的 SHA-256 为 RENDER_SOURCE_SHA256，内部审片文件为 MP4_SHA256。仅交工程可将双交付对照列为不适用。两种文件均交付时需同帧对照。
+
 ## 必须执行
 
 1. V2 透明轨运行 `python3 scripts/check_transparency.py V2_alpha.mov`。低 Alpha 彩色像素必须符合预乘约束。

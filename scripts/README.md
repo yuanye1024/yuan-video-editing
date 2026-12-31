@@ -2,6 +2,69 @@
 
 在 Skill 根目录执行，使用 Python 3.11+。输入输出放本期独立目录，下例省略目录前缀。退出码 0 仅表示本工具覆盖项通过，1 表示发现偏差，2 表示缺证据、参数或工具异常。保留每次报告，换版重新生成。
 
+## v2 制作入口
+
+从仓库根目录执行。使用 Python 3.11 或更新版，需本地 FFmpeg、ffprobe、Pillow、NumPy、PyYAML，测试还用 jsonschema。换槽渲染使用已安装的 Playwright 和无头 Chromium。示例中的 python 在本机指向 "$HOME/.agent-reach-venv/bin/python"。所有制作输入都留在当期独立目录。状态内的相对路径从状态文件的父目录算起，工程素材、运动取证图和音效清单内的媒体用绝对路径。制作与复盘角色见 [分工](../references/08-招皮料与全局机制.md)。最小可运行合成例见 [跨阶段测试](../tests/test_v2_workflow.py)。
+
+### 粗剪和导演
+
+1. 粗剪交底片、实录 SRT 和三份小文件。状态使用 workflow_version 2，rough 下的 cut、srt、words、events、issues 分别指向这五个文件。words 是按顺序的数组，逐项写 text、start、end，时间为本版底片秒数。events 是实操时刻表，每条写 id、source、start、end、state 和 scope。这里的秒数相对实操原件。输入、等待、结果、静态原文分别用 input、processing、output、source。无录屏可留空数组。issues 包含遗漏 omissions、打码 redactions 数组，可另存气口。真实素材不支持结论时留缺口。
+2. 执行 rough 得到 rough_sha256，写到 [导演方案](../schemas/director_plan.schema.json)。导演读摘要和必要证据，给总纲与段落。quote_range 用实录中的连续原话。证据为 confirmed 时引用时刻表的 event、state、scope，可把需要对账的原话片段或数字按顺序写进 claims。示意、待查和缺素材分别用 illustrative、pending、source_gap，附 reason。换底片或素材会使原方案失效。
+3. sample 只需已确认的风格和有效方案，可按 sample_segments 指定样段。batch_production 还要分镜和关键帧确认，storyboard_confirmed.plan_sha256 记录导演方案的文件摘要。full_expansion 再加已确认的带声开场。各项确认保留证据，以实际同意为准。v2 同一精剪依次读取包装、装轨、返修材料，不进行 v1 两次阶段重启。
+
+~~~sh
+python scripts/verify_build.py STATE --target rough
+python scripts/validate_director_plan.py PLAN
+python scripts/verify_build.py STATE --target sample
+python scripts/verify_build.py STATE --target batch_production
+python scripts/verify_build.py STATE --target full_expansion
+~~~
+
+### 精剪与独立审片
+
+- visual_execution_plan 指向本版执行文件，写 version、director_sha256、video_sha256、draft_sha256、subtitles 和 shots。subtitles 指向精剪后另导的字幕文件。确无字幕写明 no_subtitles_reason。有音效表时指定 sfx_manifest。每镜 id 唯一，用 segment_id 继承导演目的。start_frame、end_frame 是从零开始的整数帧，含入点、不含出点。word_index 从零开始，word 保留原词。action_frame 必须在镜内。错位需给 offset_reason，气口调整可附 checks.timeline 核对成组移动。
+- 剪映 placements 记录这镜应有的轨道段 id、material_id 和目标 frames 数组。实操证明镜用 evidence_clip 指到真实段。一段可拆多镜，其中一个镜头承担举证即可。只有静态原文或仅交视频时，多镜段用 proof 标出证明镜。facts 依次对照 claim、visible、verified 和 scope。程序比对记录的字面值和来源时段，实拍文字由精剪核读，独立审片复核。代码不判断论证是否成立。
+- checks 可内嵌 [时间与坐标规格](shot_geometry.py) 的 timeline、geometry 或 source_recording。详见[合成正反例](../tests/test_shot_geometry.py)。需打码时在 redactions 记录对应的 shot，提交该镜最终时间线的逐帧目标和保护区。没有指定的像素对照或录屏变化区不算已核。motion 声明后检查连拍证据。返修时 revision.before 和 revision.scope 指向改前快照与允许修改的计划。
+- 默认 delivery_mode 为 draft，需真实工程和内部审片副本。剪映快照的两个摘要分别取本版草稿文件与内部视频。只有交两份文件才设 dual 并提供同帧报告。仅交视频时明确指定 mp4。默认交工程不等于跳过看片。
+- 设 creative_review.kind 为 final，video 指向内部合成片，manifest 指向新的审片目录下的 manifest.json，bundle 另指新的盲审目录。screening 从分段和执行文件生成验收目标，prepare 只交中性画面和审片入口。独立会话先 accept，填亲眼看到的内容，再 reveal 对照，记录原速带声全片结果和 review_record.json 后 seal。缺运行时身份、同一会话自评、跨版本沿用旧报告都不通过。delivery 还会核对本版工程报告及可见文字，具体顺序见[工程门禁](../cards/engineering_gates.md)。工具通过后仍由 yuan 终审。
+
+~~~sh
+python scripts/verify_build.py STATE --target screening
+python scripts/check_creative_review.py prepare STATE
+python scripts/verify_build.py STATE --target delivery --details
+~~~
+
+### 编排库与换槽
+
+只在刷新外部库时执行首四条。外部来源清单在 [reference_inventory.py](reference_inventory.py)，新增来源先核实作者和实际路径。命令不搜索个人片库。不递归读取剪映主目录或工程子草稿。windows 按半秒取帧，最大变化窗口只作定位，不算实际切镜。模板按文件摘要去重，只读明文。剪映实际加载、缓存重绑和原片同帧比对不在结构检查内。
+
+~~~sh
+python scripts/reference_inventory.py
+python scripts/reference_windows.py
+python scripts/native_snippet.py batch
+python scripts/arrange.py build
+python scripts/arrange.py query "同样的提示词，三家谁做得好" --assets "三份结果" --skin 大师
+python scripts/arrange.py compose shot.json --out shot.mp4
+~~~
+
+shot.json 可用以下内容。E1 前后对照、E2 三家同题、F4 算账、I3 跨镜标题、J4 资源引导可替换文案。images 可不填，或逐槽提供路径和 null。只用当前素材，输出独立 960×720、30fps 无声视频层。需要剪映原生文字、精确操作和配音时仍由精剪另做。其他招式按查询返回的参考、白模或试验片段取用。
+
+~~~json
+{"id":"E2","skin":"neon-geek-dark","slots":["方案甲","方案乙","方案丙"],"caption":"同一条输入","frames":90}
+~~~
+
+大师样包用 python scripts/neon_pilot.py "$HOME/YuanWork/自媒体工作夹/公共素材/动画风格库/剪辑参考/neon-geek-dark/kit" 重建，pilot/episode.json 是可改槽位。负例为模拟，示范层无声，听点用原声片段。原生片段用 native_snippet.py inject --source 明文模板 --window 0,3 --out-dir 新目录，跨界关键帧无法判定时换窗口。结构兼容性批测按实际软件版本再跑，不能抵剪映实机验证。
+
+### 定版结算
+
+首扫和制作都不计用量。只对今后明确提交的一期执行 python scripts/arrange.py settle RECEIPT。先通过 delivery，若手调变动要以最终草稿重新对时审片。保留最终发布导出与审片副本，工具按保留片段的首、中、尾帧做缩略图抽样，不能据此断言全片像素一致。片段与招式的对应由精剪在最终时间线上核对，不做无人确认的语义识别。
+
+- RECEIPT 为 JSON，含 episode、version、state、state_sha256、draft_sha256、published_export、published_sha256。相对路径以该文件所在目录为准。confirmed_by_yuan、placements_reviewed 必须为 true，confirmation 保留实际确认依据。没有确认就留空不结算。
+- 执行文件可在每镜标记 library_ids。仅在结算时用 shots 对应所有镜号，每镜 retained 是留用的招或风格编号到实际轨道段 id 的映射，没留用写空对象。原创片段用 original，收到明确肯定附 yuan_praise。approved 与 signature 只列 yuan 认可或指定为招牌的编号。
+- 按实际定版顺序登记，同一期不会重复加一，冲突版拒收。自注册算起连续七个不同定版期次没留用才折叠，不删除。两期实用且认可才升主力，近三期用过的降序，传 --history 可提示本期连续第三次，招牌豁免。原创连续三期或收到明确肯定进候选。低层 library_lifecycle.py 的手录模式仅供隔离实验。
+
+下文含 v1 项目、旧阶段交接及实验复盘的专项命令，v2 日常流程以上述入口为准。
+
 ## 只允许已指定的属性变化
 
 从当前工程回读两次，分别保存 before.json 和 after.json。工具只读 JSON，不连接编辑器。用同一提取方式，以稳定镜号、片段 ID 和轨道 ID 为键。保留完整工程属性、源文件内容摘要、嵌套效果、时间轴顺序、字幕和声音。不能只摘可改字段。缺字段用合成补查并记待查。外部文件只存路径无法识别同名覆盖。列表整体比较，需改列表内单项时转成稳定 ID 字典并另存顺序。
@@ -83,7 +146,7 @@ python3 scripts/context_manifest.py acceptance --project-state /abs/path/PROJECT
 
 ## 干净上下文和 Token 记录
 
-阶段切换、上下文压缩、模型切换、版本冲突或连续两次返修失败时，按 `cards/context_restart.md` 写项目状态并重启。重启只读取状态、当前阶段卡和最小证据，不复制整段聊天。
+v1 的阶段切换、上下文压缩、模型切换、版本冲突或连续两次返修失败时，按 `cards/context_restart.md` 写项目状态并重启。重启只读取状态、当前阶段卡和最小证据，不复制整段聊天。
 
 `run_ledger.py` 记录可核实的加载字符量和模型条件。除非 provider 返回 usage，否则 `provider_usage` 必须为 `null`，不能把字符数除以四冒充真实 Token。
 
@@ -114,7 +177,7 @@ python3 scripts/check_restart.py restart_record.json project_state.json
 python3 scripts/accept_restart.py accept restart_record.json project_state.json resume.json
 ```
 
-### 视觉包装和工程交接
+### v1 视觉包装和工程交接
 
 整期制作在状态里配置两个独立的新目录。导演计划按下方约定。未做包装的直接验片或单段技术检查无需伪造包装记录。
 

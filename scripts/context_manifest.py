@@ -8,7 +8,7 @@ HEALTH = "cards/context_health.md"
 PHASES = {
     "bootstrap": ["SKILL.md", "references/00-执行入口.md"],
     "rough": [HEALTH, "references/01-粗剪规则.md"],
-    "director": [HEALTH, "cards/director.md", "cards/evidence_retrieval.md"],
+    "director": [HEALTH, "cards/director.md", "cards/evidence_retrieval.md", "yuan-director/SKILL.md"],
     "motion_design": [HEALTH, "cards/motion_design.md"],
     "packaging": [HEALTH, "cards/packaging.md"],
     "engineering": [HEALTH, "cards/edit.md", "cards/engineering_gates.md"],

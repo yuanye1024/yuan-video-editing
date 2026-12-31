@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import sys
+import subprocess
 from pathlib import Path
 
 if __package__:
@@ -40,6 +41,8 @@ EXECUTION_MISS_ACTIONS = {
 def validate_state(data):
     if not isinstance(data, dict):
         raise ValueError("state must be an object")
+    if data.get("workflow_version", 1) not in (1, 2) or type(data.get("workflow_version",1)) is not int:
+        raise ValueError("unsupported workflow_version")
     required = {"phase", "version", "approved", "protected", "authorization", "open_risks", "next_action"}
     missing = required - data.keys()
     if missing:
@@ -143,7 +146,20 @@ def read_plan(data, root):
     if (not isinstance(plan, dict) or plan.get("version") != data["version"]
             or plan.get("plan_basis") != basis):
         raise ValueError("director plan out of date; return to director")
-    shots = plan.get("shots")
+    if (plan.get("contract_version") == 2) != (data.get("workflow_version") == 2):
+        raise ValueError("state and director workflow versions disagree")
+    if plan.get("contract_version") == 2:
+        try:
+            if __package__:
+                from .validate_director_plan import validate
+            else:
+                from validate_director_plan import validate
+            validate(plan)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError(f"invalid director v2 contract: {exc}") from exc
+        shots = plan.get("segments")
+    else:
+        shots = plan.get("shots")
     if not isinstance(shots, list) or not shots:
         raise ValueError("empty director plan")
     intents = {}
@@ -152,6 +168,8 @@ def read_plan(data, root):
         if not isinstance(key, str) or not key.strip() or key in intents:
             raise ValueError("invalid director shot id")
         intent = shot.get("intent")
+        if intent is None and plan.get("contract_version") == 2:
+            intent = shot.get("audience_change")
         if not isinstance(intent, str) or not intent.strip():
             raise ValueError(f"missing director intent: {key}")
         intents[key] = intent
@@ -176,7 +194,9 @@ def verify_engineering_checks(data, root):
         if not entry["applicable"]:
             if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
                 raise ValueError(f"missing reason for unused check: {name}")
-            if draft_path and name in ("jianying", "delivery_consistency"):
+            if (draft_path and name in ("jianying", "delivery_consistency") and
+                    not (name == "delivery_consistency" and data.get("workflow_version") == 2
+                         and data.get("delivery_mode","draft") == "draft")):
                 raise ValueError(f"draft requires {name}")
             continue
         if not isinstance(entry.get("report"), str) or not entry["report"].strip():
@@ -200,6 +220,10 @@ def verify_engineering_checks(data, root):
             from snapshot_jianying import snapshot
         draft = read(root / draft_path)
         snap = reports["jianying"]
+        if data.get("workflow_version") == 2 and (
+            not snap.get("render_source_sha256") or snap["render_source_sha256"] != file_sha(root / draft_path)
+            or snap.get("mp4_sha256") != file_sha(root / data["creative_review"]["video"])):
+            raise ValueError("snapshot does not bind this draft and screening export")
         if snapshot(draft, snap.get("render_source_sha256"), snap.get("mp4_sha256")) != snap:
             raise ValueError("Jianying draft or linked media changed")
         media = {m["id"]: Path(m["path"]).resolve() for m in draft["materials"]["videos"]}
@@ -250,6 +274,7 @@ def check_gate(data, target, state_path=None):
         raise ValueError(f"unknown gate target: {target}")
     root = Path(state_path).resolve().parent if state_path else Path.cwd()
     gates = data.get("gates", {})
+    v2 = data.get("workflow_version")==2
     required = ["style_confirmed"]
     if target != "sample":
         required.extend(["storyboard_confirmed", "keyframe_sample_confirmed"])
@@ -259,7 +284,11 @@ def check_gate(data, target, state_path=None):
     if data.get("creative_replan_required"):
         bindings["creative_replan_confirmed"] = data.get("plan_basis")
     if data.get("source_gaps"):
-        bindings["source_gap_resolved"] = data["source_gaps"]
+        scope = data.get("sample_segments") if v2 and target=="sample" else None
+        gaps = [gap for gap in data["source_gaps"] if not scope or
+                (gap.get("segment_id") if isinstance(gap,dict) else gap) in scope]
+        if gaps:
+            bindings["source_gap_resolved"] = gaps
 
     missing, passed = [], []
     for name in [*required, *bindings]:
@@ -277,11 +306,24 @@ def check_gate(data, target, state_path=None):
     try:
         read_plan(data, root)
         passed.append("plan_basis")
-    except (ValueError, TypeError, OSError) as exc:
+    except (ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
         missing.append({"gate": "plan_basis", "reason": str(exc), "next_phase": "director"})
 
-    if target != "sample":
-        if "phase_handoffs" in data or "visual_execution_plan" in data:
+    if v2 and "plan_basis" in passed:
+        if __package__:
+            from .verify_build import verify as verify_build
+        else:
+            from verify_build import verify as verify_build
+        try:
+            verify_build(data,root,target)
+            passed.append("build_v2")
+        except (ValueError, TypeError, OSError, KeyError, AttributeError, IndexError,
+                subprocess.SubprocessError, ArithmeticError) as exc:
+            missing.append({"gate":"build_v2","reason":str(exc),"next_phase":
+                            "engineering" if target=="delivery" else "director"})
+
+    if target == "delivery" or (not v2 and target != "sample"):
+        if not v2 and ("phase_handoffs" in data or "visual_execution_plan" in data):
             try:
                 if __package__:
                     from .phase_handoff import verify

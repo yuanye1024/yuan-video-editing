@@ -12,7 +12,7 @@ except ImportError:
 
 
 def runtime_id():
-    value = os.environ.get("CODEX_SESSION_ID", "").strip()
+    value = os.environ.get("CODEX_SESSION_ID", os.environ.get("CODEX_THREAD_ID", "")).strip()
     if not value:
         return None
     return hashlib.sha256(value.encode()).hexdigest()

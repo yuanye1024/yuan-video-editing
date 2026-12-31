@@ -71,9 +71,11 @@ def fill(path):
     for item in [*data["checks"].values(), *data["ranges"]]:
         item.update(status="pass", evidence="synthetic test observation")
     card = Path(__file__).resolve().parents[1] / "cards/creative_review.md"
+    screening = json.loads(path.read_text())["creative_review"]
+    pack = (path.parent / screening["manifest"]).parent
     data["loaded_files"] = [str(p.resolve()) for p in (
-        card, folder(path) / "blind.json", report, path.parent / "clip.mp4",
-        *sorted((path.parent / "pack").glob("*_overview.jpg")))]
+        card, folder(path) / "blind.json", report, path.parent / screening["video"],
+        *sorted(pack.glob("*_overview.jpg")))]
     save(report, data)
     return data
 

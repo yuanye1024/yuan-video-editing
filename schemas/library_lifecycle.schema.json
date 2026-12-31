@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Library lifecycle ledger or status report",
+  "oneOf": [
+    {"$ref": "#/definitions/ledger"},
+    {"$ref": "#/definitions/status_report"}
+  ],
+  "definitions": {
+    "use": {
+      "type": "object",
+      "required": ["episode", "evidence", "recorded_at"],
+      "additionalProperties": false,
+      "properties": {
+        "episode": {"type": "string", "minLength": 1},
+        "evidence": {"type": "string"},
+        "recorded_at": {"type": "string"}
+      }
+    },
+    "derived_card": {
+      "type": "object",
+      "required": [
+        "card_id",
+        "registered_at_episode",
+        "uses",
+        "status",
+        "last_used_episode",
+        "unused_consecutive_episodes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "card_id": {"type": "string", "minLength": 1},
+        "registered_at": {"type": ["string", "null"]},
+        "registered_at_episode": {"type": ["string", "null"]},
+        "uses": {"type": "array", "items": {"$ref": "#/definitions/use"}},
+        "status": {"enum": ["active", "cold"]},
+        "last_used_episode": {"type": ["string", "null"]},
+        "unused_consecutive_episodes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ledger_card": {
+      "type": "object",
+      "required": ["card_id", "registered_at_episode", "uses"],
+      "properties": {
+        "card_id": {"type": "string", "minLength": 1},
+        "registered_at": {"type": "string"},
+        "registered_at_episode": {"type": ["string", "null"]},
+        "uses": {"type": "array", "items": {"$ref": "#/definitions/use"}},
+        "status": {"enum": ["active", "cold"]},
+        "last_used_episode": {"type": ["string", "null"]},
+        "unused_consecutive_episodes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ledger": {
+      "type": "object",
+      "required": ["schema_version", "updated_at", "cold_threshold_episodes", "episode_order", "cards"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": 1},
+        "updated_at": {"type": "string"},
+        "cold_threshold_episodes": {"const": 7},
+        "settlements": {"type": "object"},
+        "candidates": {"type": "object"},
+        "episode_order": {"type": "array", "items": {"type": "string"}},
+        "cards": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/definitions/ledger_card"}
+        }
+      }
+    },
+    "status_report": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "mode",
+        "generated_at",
+        "cold_threshold_episodes",
+        "episode_order",
+        "episode_count",
+        "cards",
+        "summary",
+        "files_deleted",
+        "scanned_own_videos"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": 1},
+        "mode": {"enum": ["status", "record"]},
+        "generated_at": {"type": "string"},
+        "cold_threshold_episodes": {"const": 7},
+        "episode_order": {"type": "array", "items": {"type": "string"}},
+        "episode_count": {"type": "integer", "minimum": 0},
+        "cards": {
+          "type": "object",
+          "additionalProperties": {"$ref": "#/definitions/derived_card"}
+        },
+        "summary": {
+          "type": "object",
+          "required": ["total_cards", "active", "cold"],
+          "additionalProperties": false,
+          "properties": {
+            "total_cards": {"type": "integer", "minimum": 0},
+            "active": {"type": "integer", "minimum": 0},
+            "cold": {"type": "integer", "minimum": 0}
+          }
+        },
+        "files_deleted": {"const": 0},
+        "scanned_own_videos": {"const": false},
+        "ledger": {"type": "string"},
+        "events_applied": {"type": "integer", "minimum": 0},
+        "ignored_events": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

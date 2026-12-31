@@ -82,6 +82,12 @@ class Review:
         self.root = root
         self.data = data
         self.intents = read_plan(data, root)
+        if data.get("workflow_version")==2:
+            if __package__:
+                from .verify_build import expand
+            else:
+                from verify_build import expand
+            self.intents=expand(read(root/data["director_plan"]),read(root/data["visual_execution_plan"]))
         for key in ("video", "manifest", "bundle"):
             if not text(config.get(key)):
                 raise ValueError(f"missing creative_review.{key}")
@@ -163,7 +169,7 @@ class Review:
     def prepare(self):
         if self.data["phase"] not in ("edit", "engineering", "revision"):
             raise ValueError("start from engineering or revision")
-        if "phase_handoffs" in self.data or "visual_execution_plan" in self.data:
+        if self.data.get("workflow_version") != 2 and ("phase_handoffs" in self.data or "visual_execution_plan" in self.data):
             if __package__:
                 from .phase_handoff import verify
             else:

@@ -11,6 +11,10 @@
     "next_action": {"type": "array", "minItems": 1},
     "source_gaps": {"type": "array"},
     "creative_replan_required": {"type": "boolean"},
+    "workflow_version": {"enum":[1,2]},
+    "rough": {"type":"object", "required":["cut","words","srt","events","issues"]},
+    "delivery_mode": {"enum":["draft","dual","mp4"]},
+    "sample_segments": {"type":"array","minItems":1,"items":{"type":"string"}},
     "director_plan": {"type": "string", "minLength": 1},
     "visual_execution_plan": {"type": "string", "minLength": 1},
     "phase_handoffs": {

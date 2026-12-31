@@ -88,9 +88,9 @@ class CardTests(unittest.TestCase):
         rough = (ROOT / 'references/01-粗剪规则.md').read_text()
         fine = (ROOT / 'references/02-精剪与剪辑规则.md').read_text()
         styles = (ROOT / 'references/04-风格库外链索引.md').read_text()
-        for phrase in ('前 5 秒最强画面钩子', '粗剪建议', '声音情绪/留白意图', '不写死套路', '优先原创', '由 yuan 亲审'):
+        for phrase in ('先看全片起伏与开场', '粗剪建议', '声音情绪/留白意图', '不写死套路', '优先原创', '由 yuan 亲审'):
             self.assertIn(phrase, director_card)
-        for phrase in ('防枷锁原则', '前 5 秒最强画面钩子', '粗剪结构与节奏建议', '声音与音乐的导演意图', '一次同交', '不代替 yuan'):
+        for phrase in ('防枷锁原则', '开头凭什么停下', '随理解或情绪变化切段', '人物进退、声音', '允许混搭、改造、原创', '不代替 yuan'):
             self.assertIn(phrase, standalone)
         self.assertIn('职责分工', skill_root)
         self.assertIn('进化路由卡', skill_root)
