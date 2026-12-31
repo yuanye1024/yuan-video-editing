@@ -3,6 +3,24 @@
 ## 输入
 - 口播、真实字幕、可用素材、保护项与 `project_state.json`
 
+## 场景剪辑法选择
+
+在写逐镜方案前，对每个叙事段落调用动画风格库的场景方法检索入口：
+
+```bash
+python3 /Users/a13835548607/YuanWork/自媒体工作夹/公共素材/动画风格库/tools/query_editing_methods.py \\
+  --query "该段口播的故事角色、要传递的结果和可用素材" --top 5
+```
+
+检索结果只负责排序。导演需要逐项检查卡片的 `selection.must_have`、`selection.avoid_when` 与当前素材是否匹配，再在 `director_plan.json` 的每镜记录：
+
+- `method_candidates`，保留前 3 个候选及命中依据
+- `selected_method`，写入实际采用的卡片 ID
+- `selection_reason`，用一句话说明它解决了哪个观看问题
+- `rejected_methods`，记录被排除的候选与理由
+
+选定方法后，读取卡片的 `decision_rules` 组织镜头顺序，读取 `technique_refs` 检索原子视觉组件，读取 `jianying_recipe` 交给包装和工程阶段。分数低、命中排除条件或缺少必备素材时，保留 `source_gap`，不要用相似名称硬凑。
+
 ## 读取边界
 按[证据卡](evidence_retrieval.md)补读必要证据包。禁止无风险理由的目录泛读，不能为了减少字符而跳过词锚、源码、关键帧、成片、接缝和声音证据，追加记入 `loaded_files`。
 
