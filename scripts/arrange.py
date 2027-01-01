@@ -68,22 +68,59 @@ def resources(public):
                 role = {"styles": "风格", "backdrops": "底材", "metaphor": "道具"}.get(kind, "招式")
                 if kind == "editing" and meta.get("method_kind") != "scene_method":
                     role = "整片节奏"
+                examples = meta.get("examples") or []
+                provenance = []
+                for example in examples:
+                    if not isinstance(example, dict):
+                        continue
+                    provenance.append(
+                        {
+                            "origin": example.get("origin", "待核实"),
+                            "episode_or_source": example.get("episode_or_source", "待核实"),
+                            "source_level": example.get("source_level", []),
+                            "verbatim_quote": example.get("verbatim_quote"),
+                            "evidence": example.get("evidence"),
+                        }
+                    )
+                if kind == "expressions":
+                    asset_tags = ["表达", "关系", "可替换本期对象"]
+                elif kind == "metaphor":
+                    asset_tags = ["隐喻", "具象道具", "需替换本期对象"]
+                elif kind == "editing":
+                    asset_tags = ["剪接方法", "按词锚重定时"]
+                elif kind == "motion":
+                    asset_tags = ["动效白模", "风格可换"]
+                elif kind == "camera-light":
+                    asset_tags = ["镜头/光线", "风格可换"]
+                elif kind == "styles":
+                    asset_tags = ["皮", "整片质感"]
+                else:
+                    asset_tags = [role]
                 entry = records[key] = dict(
                     name=meta["name"],
                     role=role,
                     path=str(path),
                     kind=kind,
                     styles=meta.get("compatible_styles", []),
+                    asset_tags=asset_tags,
+                    provenance=provenance,
+                    intent_refs=meta.get("intent_refs", []),
+                    source_status=meta.get("status", "trial"),
                 )
                 if role == "道具":
                     entry.update(
                         origin=[
                             x.get("episode_or_source", "")
-                            for x in meta.get("examples", [])
+                            for x in examples
                             if isinstance(x, dict)
                         ],
                         hints=meta.get("speech_patterns", []),
                     )
+                elif kind == "expressions":
+                    entry["hints"] = [
+                        x.get("excerpt", "") if isinstance(x, dict) else str(x)
+                        for x in (meta.get("speech_triggers") or [])
+                    ]
                 demo = lib / "demos" / kind / key / "index.html"
                 if kind in ("motion", "camera-light") and demo.is_file():
                     entry["demo"] = str(demo)

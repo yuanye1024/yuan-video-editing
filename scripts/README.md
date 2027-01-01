@@ -62,6 +62,10 @@ shot.json 可用以下内容。E1 前后对照、E2 三家同题、F4 算账、I
 
 大师样包用 python scripts/neon_pilot.py "$HOME/YuanWork/自媒体工作夹/公共素材/动画风格库/剪辑参考/neon-geek-dark/kit" 重建，pilot/episode.json 是可改槽位。负例为模拟，示范层无声，听点用原声片段。原生片段用 native_snippet.py inject --source 明文模板 --window 0,3 --out-dir 新目录，跨界关键帧无法判定时换窗口。结构兼容性批测按实际软件版本再跑，不能抵剪映实机验证。
 
+原生片段复用前先用 `native_snippet.py` 读取明文模板、原件摘要和运行时 `Info.plist`。`reuse_snippet_to_plate` 只允许注入 1440×1080 空白底板的指定空轨，回读结果固定为 `structural_only`，应用验证另交独立应用实测记录和实录视频。结构结果不能代替剪映导入、播放和同帧验收。
+
+局部返修用 `revise_timeline.py`。它以 `sample_frame + word + segment_id + shot_id` 定位，按整数帧映射平移整组子轨。等长只交备份和替换件，变长只交分层补丁。输入版本、草稿摘要、房间底噪证据或轨组不完整时拒绝写产物，不覆盖手调原稿。
+
 ### 定版结算
 
 首扫和制作都不计用量。只对今后明确提交的一期执行 python scripts/arrange.py settle RECEIPT。先通过 delivery，若手调变动要以最终草稿重新对时审片。保留最终发布导出与审片副本，工具按保留片段的首、中、尾帧做缩略图抽样，不能据此断言全片像素一致。片段与招式的对应由精剪在最终时间线上核对，不做无人确认的语义识别。

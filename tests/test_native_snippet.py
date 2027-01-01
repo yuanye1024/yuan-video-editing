@@ -3,6 +3,7 @@
 import copy
 import inspect
 import json
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -208,6 +209,51 @@ def _touch(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return path
+
+
+def _make_plate():
+    """Existing 4:3 blank plate with explicit empty target tracks + one untouched track."""
+    plate = ns.blank_4x3_json(duration_us=3_000_000, target_version="137.0.0")
+    plate["id"] = _uuid(700)
+    plate["tracks"] = [
+        {"id": _uuid(701), "type": "video", "segments": []},
+        {"id": _uuid(702), "type": "text", "segments": []},
+        {
+            "id": _uuid(703),
+            "type": "audio",
+            "segments": [_seg(_uuid(704), _uuid(705), 0, 1_000_000)],
+        },
+        {"id": _uuid(709), "type": "extra", "segments": []},
+    ]
+    # Deliberately reuse an ID present in the snippet source to test collision avoidance.
+    plate["materials"] = {
+        "audios": [{"id": _uuid(705), "type": "audio", "path": ""}],
+        "images": [{"id": _uuid(60), "type": "image", "path": "", "material_name": "底板贴图"}],
+    }
+    return plate
+
+
+def _evidence(
+    runtime="11.6.13358@11.7.0-beta6",
+    src_sha="a" * 64,
+    test_id="app-test-001",
+    video_sha="b" * 64,
+):
+    return {
+        "independent_app_test_id": test_id,
+        "test_kind": "independent_application_import_render",
+        "runtime_version": runtime,
+        "source_sha256": src_sha,
+        "video_source": {
+            "kind": "application_capture_video",
+            "path": "capture/render.mp4",
+            "sha256": video_sha,
+            "duration_us": 1_500_000,
+            "fps": 30,
+            "frame_count": 45,
+        },
+        "application_verified": True,
+    }
 
 
 class NativeSnippetTests(unittest.TestCase):
@@ -484,6 +530,274 @@ class NativeSnippetTests(unittest.TestCase):
             self.assertTrue((Path(tmp) / "report.json").is_file())
             self.assertTrue((Path(tmp) / "inventory.json").is_file())
             self.assertTrue((Path(tmp) / "compat" / "compat_137.0.0.json").is_file())
+
+    def test_inject_into_existing_plate_target_track_positive_and_negative(self):
+        doc = _make_template()
+        ex = ns.extract_window(
+            doc, (0, 1_500_000), source_ref="demo", source_sha256="abc", strict=True
+        )
+        slots = ns.mine_slots(ex)
+        plate = _make_plate()
+        plate_ids = {_uuid(700), _uuid(701), _uuid(702), _uuid(703), _uuid(704), _uuid(705), _uuid(709), _uuid(60)}
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "reused_4x3.json"
+            res = ns.reuse_snippet_to_plate(
+                ex, plate, {"video": 0, "text": 1}, out_path=out_path, slots=slots
+            )
+            out = res["injected"]
+            self.assertTrue(res["readback"]["ok"], res["readback"]["errors"])
+            self.assertEqual(out["canvas_config"], {"width": 1440, "height": 1080})
+            self.assertEqual(out["id"], _uuid(700))
+            self.assertEqual(out["injection_mode"], "existing_4x3_plate_target_track")
+            self.assertEqual(
+                out["target_tracks"],
+                {"text": {"index": 1, "type": "text"}, "video": {"index": 0, "type": "video"}},
+            )
+            self.assertEqual(out["duration_us"], 3_000_000)
+            self.assertEqual(out["tracks"][2]["segments"], plate["tracks"][2]["segments"])
+            self.assertTrue(out["tracks"][0]["segments"])
+            self.assertTrue(out["tracks"][1]["segments"])
+            self.assertEqual(out["validation_level"], "structural_only")
+            self.assertFalse(out["application_verified"])
+            old_ids = set(ex["dependencies"]["referenced_material_ids"]) - plate_ids
+            dumped = json.dumps(out, ensure_ascii=False)
+            self.assertTrue(old_ids)
+            for old in old_ids:
+                self.assertNotIn(old, dumped)
+            self.assertNotEqual(res["id_map"][_uuid(60)], _uuid(60))
+            self.assertEqual(out["materials"]["drafts"][0]["id"], res["id_map"][_uuid(60)])
+            for s in out["slots"]:
+                self.assertIn(s["material_id"].upper(), {str(m["id"]).upper() for items in out["materials"].values() for m in items})
+            # CLI reuse positive
+            _touch(Path(tmp) / "extracted.json", ex)
+            _touch(Path(tmp) / "plate.json", plate)
+            _touch(Path(tmp) / "slots.json", slots)
+            self.assertEqual(
+                ns.main(
+                    [
+                        "reuse",
+                        "--extracted", str(Path(tmp) / "extracted.json"),
+                        "--plate", str(Path(tmp) / "plate.json"),
+                        "--target-track", '{"video":0,"text":1}',
+                        "--slots", str(Path(tmp) / "slots.json"),
+                        "--out", str(Path(tmp) / "cli_reused.json"),
+                    ]
+                ),
+                0,
+            )
+            self.assertTrue(json.loads((Path(tmp) / "cli_reused_readback.json").read_text())["ok"])
+
+        bad_canvas = _make_plate()
+        bad_canvas["canvas_config"]["width"] = 1920
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, bad_canvas, {"video": 0, "text": 1})
+        self.assertEqual(ctx.exception.code, "plate_not_4x3")
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, _make_plate(), None)
+        self.assertEqual(ctx.exception.code, "target_track_required")
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, _make_plate(), 0)
+        self.assertEqual(ctx.exception.code, "mixed_track_types_for_single_target")
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, _make_plate(), {"video": 2, "text": 1})
+        self.assertEqual(ctx.exception.code, "target_track_type_mismatch")
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, _make_plate(), {"video": 99, "text": 1})
+        self.assertEqual(ctx.exception.code, "target_track_not_found")
+        nonblank = _make_plate()
+        nonblank["tracks"][0]["segments"] = [_seg(_uuid(710), _uuid(705), 0, 500_000)]
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, nonblank, {"video": 0, "text": 1})
+        self.assertEqual(ctx.exception.code, "target_track_not_blank")
+        claimed = _make_plate()
+        claimed["application_verified"] = True
+        with self.assertRaises(ns.UnsafeSnippetError) as ctx:
+            ns.inject_into_plate(ex, claimed, {"video": 0, "text": 1})
+        self.assertEqual(ctx.exception.code, "unsupported_application_claim")
+
+    def test_runtime_version_and_staleness_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "Fake.app"
+            plist = bundle / "Contents" / "Info.plist"
+            plist.parent.mkdir(parents=True)
+            with plist.open("wb") as f:
+                plistlib.dump(
+                    {
+                        "CFBundleShortVersionString": "11.6.13358",
+                        "CFBundleVersion": "11.7.0-beta6",
+                        "CFBundleIdentifier": "com.lemon.lvpro",
+                    },
+                    f,
+                )
+            rt = ns.read_runtime_app_version(bundle)
+            self.assertTrue(rt["available"])
+            self.assertEqual(rt["runtime_version"], "11.6.13358@11.7.0-beta6")
+            self.assertFalse(rt["application_launched"])
+            self.assertFalse(rt["foreground_access"])
+            self.assertEqual(rt["read_mode"], "background_readonly_plist")
+            absent = ns.read_runtime_app_version(Path(tmp) / "Missing.app")
+            self.assertFalse(absent["available"])
+            self.assertIsNone(absent["runtime_version"])
+            src = Path(tmp) / "template.json"
+            _touch(src, _make_template())
+            digest = ns.sha256_plaintext_original(src)
+            self.assertEqual(digest, ns._sha256_bytes(src.read_bytes()))
+            enc = Path(tmp) / "draft_content.json"
+            enc.write_bytes(b"ciphertext-no-decrypt")
+            with self.assertRaises(ns.PlaintextRequiredError) as ctx:
+                ns.sha256_plaintext_original(enc)
+            self.assertEqual(ctx.exception.code, "non_plaintext_reference_only")
+
+        runtime = "11.6.13358@11.7.0-beta6"
+        sha = "a" * 64
+        ev = _evidence(runtime=runtime, src_sha=sha)
+        record = {"source_sha256": sha, "application_verified": True, "application_evidence": ev}
+        current = ns.check_staleness(
+            record, runtime_version=runtime, current_source_sha256=sha,
+            structural_readback={"ok": True},
+        )
+        self.assertEqual(current["status"], "current")
+        self.assertFalse(current["retest_required"])
+        self.assertEqual(current["validation_level"], "structural_only")
+        self.assertFalse(current["application_verified"])
+        upgraded = ns.check_staleness(
+            record, runtime_version="11.8.0@11.8.0", current_source_sha256=sha
+        )
+        self.assertEqual(upgraded["status"], "stale_runtime_upgrade")
+        self.assertTrue(upgraded["retest_required"])
+        changed = ns.check_staleness(
+            record, runtime_version=runtime, current_source_sha256="c" * 64
+        )
+        self.assertEqual(changed["status"], "stale_source_digest")
+        self.assertTrue(changed["retest_required"])
+        unverified = ns.check_staleness(
+            {"source_sha256": sha, "application_verified": False, "validation_level": "structural_only"},
+            runtime_version=runtime, current_source_sha256=sha,
+            structural_readback={"ok": True},
+        )
+        self.assertEqual(unverified["status"], "unverified_structural_only")
+        self.assertTrue(unverified["retest_required"])
+        self.assertFalse(unverified["structural"]["application_verified"])
+        self_fake = ns.check_staleness(
+            {"source_sha256": sha, "application_verified": True},
+            runtime_version=runtime, current_source_sha256=sha,
+        )
+        self.assertEqual(self_fake["status"], "unverified_structural_only")
+        self.assertIn("missing_independent_app_test_id", self_fake["application"]["evidence_reasons"])
+        batch = ns.staleness_report(
+            [("current_case", record), ("upgraded_case", record)],
+            runtime_version=runtime,
+            source_digests={"current_case": sha, "upgraded_case": sha},
+        )
+        self.assertEqual(batch["retest_required_count"], 0)
+        self.assertEqual(batch["status_counts"], {"current": 2})
+        if (Path(ns.APP_BUNDLE_DEFAULT) / "Contents" / "Info.plist").is_file():
+            real = ns.read_runtime_app_version()
+            self.assertTrue(real["available"])
+            self.assertFalse(real["application_launched"])
+            self.assertFalse(real["foreground_access"])
+
+    def test_application_evidence_and_same_frame_comparison(self):
+        runtime = "11.6.13358@11.7.0-beta6"
+        sha = "a" * 64
+        vsha = "b" * 64
+        fsha = "d" * 64
+        ev = _evidence(runtime=runtime, src_sha=sha, video_sha=vsha)
+        positive = ns.validate_application_evidence(
+            ev, expected_source_sha256=sha, expected_runtime_version=runtime
+        )
+        self.assertTrue(positive["valid"])
+        self.assertTrue(positive["application_verified"])
+        cmp = {
+            "comparison_kind": "application_video_frame",
+            "independent_app_test_id": "app-test-001",
+            "video_source_sha256": vsha,
+            "frame_time_us": 500_000,
+            "expected_frame_sha256": fsha,
+            "observed_frame_sha256": fsha,
+            "runtime_version": runtime,
+        }
+        matched = ns.verify_same_frame_comparison(
+            cmp, ev, expected_runtime_version=runtime, expected_source_sha256=sha
+        )
+        self.assertEqual(matched["status"], "verified_match")
+        self.assertTrue(matched["same_frame"])
+        self.assertTrue(matched["application_verified"])
+        different = dict(cmp, observed_frame_sha256="e" * 64)
+        self.assertEqual(
+            ns.verify_same_frame_comparison(different, ev)["status"], "verified_mismatch"
+        )
+        # Negative: structural-only comparison with matching frame hashes is refused.
+        structural = {
+            "comparison_kind": "structural",
+            "expected_frame_sha256": fsha,
+            "observed_frame_sha256": fsha,
+        }
+        rejected = ns.verify_same_frame_comparison(structural)
+        self.assertEqual(rejected["status"], "rejected_evidence_incomplete")
+        self.assertIsNone(rejected["same_frame"])
+        self.assertFalse(rejected["application_verified"])
+        self.assertIn("requires_independent_application_video_frame_comparison", rejected["reasons"])
+        self.assertIn("missing_independent_app_test_id", rejected["reasons"])
+        self.assertIn("missing_video_source_sha256", rejected["reasons"])
+        # Negative: screenshot-only source is not a video source.
+        shot = copy.deepcopy(ev)
+        shot["video_source"] = {
+            "kind": "screenshot",
+            "path": "frame.png",
+            "sha256": vsha,
+            "frame_count": 1,
+        }
+        shot_res = ns.validate_application_evidence(shot)
+        self.assertFalse(shot_res["valid"])
+        self.assertIn("missing_or_invalid_video_source", shot_res["reasons"])
+        self.assertIn("self_declared_application_verified_rejected", shot_res["reasons"])
+        self.assertEqual(
+            ns.verify_same_frame_comparison(cmp, shot)["status"], "rejected_evidence_incomplete"
+        )
+        # Negative: mismatched video source / test id / runtime.
+        for override, expected_reason in (
+            ({"video_source_sha256": "f" * 64}, "video_source_sha256_mismatch_with_evidence"),
+            ({"independent_app_test_id": "other-test"}, "test_id_mismatch_with_evidence"),
+            ({"runtime_version": "9.9.9@9.9.9"}, "runtime_version_differs_from_actual"),
+        ):
+            r = ns.verify_same_frame_comparison(
+                dict(cmp, **override), ev, expected_runtime_version=runtime
+            )
+            self.assertEqual(r["status"], "rejected_evidence_incomplete")
+            self.assertIn(expected_reason, r["reasons"])
+
+    def test_cli_staleness_and_native_trial_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = {
+                "source_sha256": "a" * 64,
+                "application_verified": False,
+                "validation_level": "structural_only",
+            }
+            rec_path = _touch(Path(tmp) / "injected_4x3.json", record)
+            out_path = Path(tmp) / "stale.json"
+            self.assertEqual(
+                ns.main(
+                    [
+                        "staleness",
+                        "--record", str(rec_path),
+                        "--runtime-version", "11.9.0@11.9.0",
+                        "--source-digest", "a" * 64,
+                        "--out", str(out_path),
+                    ]
+                ),
+                0,
+            )
+            stale = json.loads(out_path.read_text())
+            self.assertEqual(stale["status"], "unverified_structural_only")
+            self.assertTrue(stale["retest_required"])
+            self.assertFalse(stale["application_verified"])
+            trial = Path(tmp) / "trial"
+            _touch(trial / "cases" / "case_01" / "injected_4x3.json", record)
+            audit = ns.audit_native_trial(trial, runtime_version="11.9.0@11.9.0")
+            self.assertEqual(audit["case_count"], 1)
+            self.assertEqual(audit["results"][0]["status"], "unverified_structural_only")
+            self.assertFalse(audit["application_verified"])
 
 
 if __name__ == "__main__":

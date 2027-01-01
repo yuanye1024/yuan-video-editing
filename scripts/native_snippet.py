@@ -19,6 +19,7 @@ import copy
 import hashlib
 import json
 import os
+import plistlib
 import re
 import sys
 import uuid
@@ -30,6 +31,14 @@ SCHEMA_VERSION = 1
 
 STUDY_FOLDERS = ("小鼎博主拆解", "高级感剪辑模版2", "40条一创", "工程1")
 TARGET_FILENAMES = ("template.json", "draft_content.json", "draft_info.json")
+APP_BUNDLE_DEFAULT = "/Applications/VideoFusion-macOS.app"
+STRUCTURAL_ONLY = "structural_only"
+APPLICATION_VERIFIED = "application_verified"
+APPLICATION_TEST_KINDS = frozenset(
+    ("independent_application_import_render", "independent_application_preview_render")
+)
+VIDEO_SOURCE_KINDS = frozenset(("application_capture_video", "rendered_video"))
+FRAME_COMPARISON_KINDS = frozenset(("application_video_frame", "rendered_video_frame"))
 
 # Directories inside a third-party project that must never be entered.
 SKIP_DIR_NAMES = frozenset(
@@ -141,6 +150,12 @@ ANNOTATION_KEYS = frozenset(
         "slot_counts",
         "validation_level",
         "application_verified",
+        "plate_sha256",
+        "injection_mode",
+        "target_tracks",
+        "runtime_version",
+        "application_evidence",
+        "staleness_status",
     )
 )
 
@@ -1354,6 +1369,652 @@ def batch_version_report(injected_docs, plaintext_docs, versions=None):
     return report
 
 
+def sha256_plaintext_original(path, max_bytes=MAX_TARGET_BYTES):
+    """SHA-256 of an authorized plaintext original; ciphertext is reference_only."""
+    p = Path(path).expanduser()
+    if p.is_symlink() or not p.is_file():
+        raise UnsafeSnippetError(["original is not a regular file"], code="invalid_source")
+    size = p.stat().st_size
+    if size > max_bytes:
+        raise UnsafeSnippetError(
+            ["original exceeds max read bytes: %d > %d" % (size, max_bytes)], code="target_too_large"
+        )
+    raw = p.read_bytes()
+    if not raw.lstrip().startswith((b"{", b"[")):
+        raise PlaintextRequiredError(
+            ["non-plaintext original; marked reference_only, decryption forbidden"],
+            code="non_plaintext_reference_only",
+        )
+    return _sha256_bytes(raw)
+
+
+def read_runtime_app_version(app_bundle=APP_BUNDLE_DEFAULT):
+    """Read the installed app version from Info.plist without touching the app.
+
+    Purely background and read-only: uses ``plistlib`` on the bundle file,
+    never launches/activates the app, never reads user defaults or personal
+    data, never controls the GUI.
+    """
+    plist = Path(app_bundle).expanduser() / "Contents" / "Info.plist"
+    result = {
+        "app_bundle": str(app_bundle),
+        "plist_path": str(plist),
+        "read_mode": "background_readonly_plist",
+        "application_launched": False,
+        "foreground_access": False,
+        "available": False,
+        "runtime_version": None,
+        "bundle_short_version": None,
+        "bundle_version": None,
+        "bundle_id": None,
+        "plist_mtime_utc": None,
+        "error": None,
+    }
+    try:
+        with plist.open("rb") as f:
+            info = plistlib.load(f)
+        mtime = plist.stat().st_mtime
+    except (OSError, ValueError, TypeError, plistlib.InvalidFileException) as exc:
+        result["error"] = str(exc)
+        return result
+    short = str(info.get("CFBundleShortVersionString") or "").strip()
+    build = str(info.get("CFBundleVersion") or "").strip()
+    if not short and not build:
+        result["error"] = "no_version_fields_in_info_plist"
+        return result
+    result.update(
+        {
+            "available": True,
+            "bundle_short_version": short,
+            "bundle_version": build,
+            "bundle_id": str(info.get("CFBundleIdentifier") or "").strip(),
+            "runtime_version": (short + "@" + build)
+            if (short and build and short != build)
+            else (short or build),
+            "plist_mtime_utc": datetime.fromtimestamp(mtime, timezone.utc).isoformat(
+                timespec="seconds"
+            ),
+        }
+    )
+    return result
+
+
+def _plate_digest(plate):
+    return _sha256_text(json.dumps(plate, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def _plate_local_ids(plate):
+    constants = _collect_constant_material_ids(plate.get("materials", {}))
+    found = set()
+    _collect_all_local_ids(
+        {
+            "tracks": plate.get("tracks", []),
+            "materials": plate.get("materials", {}),
+            "keyframe_graph_list": plate.get("keyframe_graph_list", []),
+        },
+        found,
+        constants,
+    )
+    return found
+
+
+def _check_blank_4x3_plate(plate):
+    if not isinstance(plate, dict):
+        raise UnsafeSnippetError(["plate is not a JSON object"], code="invalid_plate")
+    canvas = plate.get("canvas_config") or {}
+    if canvas.get("width") != CANVAS_4X3["width"] or canvas.get("height") != CANVAS_4X3["height"]:
+        raise UnsafeSnippetError(["plate canvas is not 4:3 (1440x1080)"], code="plate_not_4x3")
+    if not isinstance(plate.get("tracks"), list) or not plate["tracks"]:
+        raise UnsafeSnippetError(["plate has no target tracks"], code="target_track_not_found")
+    if not isinstance(plate.get("materials"), dict):
+        raise UnsafeSnippetError(["plate materials is not an object"], code="invalid_plate")
+    if plate.get(APPLICATION_VERIFIED) is True:
+        raise UnsafeSnippetError(
+            ["plate carries an application_verified claim; structural tool refuses to inherit it"],
+            code="unsupported_application_claim",
+        )
+
+
+def _resolve_target_tracks(plate, target_track, extracted_types):
+    """Resolve an explicit target track index/type/id or per-type routing map."""
+    tracks = plate["tracks"]
+
+    def _one(sel, label):
+        if isinstance(sel, bool) or sel is None:
+            raise UnsafeSnippetError(["target_track_required:%s" % label], code="target_track_required")
+        if isinstance(sel, int):
+            if 0 <= sel < len(tracks) and isinstance(tracks[sel], dict):
+                return sel
+        elif isinstance(sel, str):
+            hits = [
+                i for i, t in enumerate(tracks) if isinstance(t, dict) and t.get("type") == sel
+            ]
+            if len(hits) == 1:
+                return hits[0]
+        elif isinstance(sel, dict):
+            if "index" in sel:
+                return _one(sel["index"], label)
+            if "id" in sel:
+                hits = [
+                    i for i, t in enumerate(tracks) if isinstance(t, dict) and t.get("id") == sel["id"]
+                ]
+                if len(hits) == 1:
+                    return hits[0]
+            if "type" in sel:
+                return _one(sel["type"], label)
+        raise UnsafeSnippetError(["target_track_not_found:%s" % label], code="target_track_not_found")
+
+    is_routing = (
+        isinstance(target_track, dict)
+        and bool(target_track)
+        and all(isinstance(k, str) and k in extracted_types for k in target_track)
+    )
+    if is_routing:
+        missing = sorted(extracted_types - set(target_track))
+        if missing:
+            raise UnsafeSnippetError(
+                ["target_track_missing_for_types:%s" % ",".join(missing)],
+                code="target_track_not_found",
+            )
+        return {ttype: _one(sel, ttype) for ttype, sel in target_track.items()}
+    if target_track is None and len(tracks) == 1:
+        target_track = 0
+    idx = _one(target_track, "default")
+    if len(extracted_types) > 1:
+        raise UnsafeSnippetError(
+            ["mixed_track_types_for_single_target:%s" % ",".join(sorted(extracted_types))],
+            code="mixed_track_types_for_single_target",
+        )
+    return {next(iter(extracted_types)): idx}
+
+
+def inject_into_plate(
+    extracted, plate, target_track=None, slots=None, *, seed=None, target_version=None,
+    source_plate_sha256=None,
+):
+    """Reuse a readable plaintext snippet on an existing 4:3 blank plate + target track.
+
+    ``plate`` is a 4:3 blank-base JSON dict (or its path); ``target_track`` is an
+    explicit index / type / id selector, or a ``{track_type: selector}`` routing
+    map. Targeted tracks must exist and be empty; their type must match the
+    snippet's track type. All draft-local IDs are regenerated to avoid any
+    collision with the existing plate. Returns ``(plate_out, id_map)`` with
+    ``validation_level=structural_only`` and ``application_verified=False``.
+    """
+    if not isinstance(extracted, dict):
+        raise UnsafeSnippetError(["extracted is not an object"], code="invalid_extracted")
+    if isinstance(plate, (str, os.PathLike)):
+        p = Path(plate).expanduser()
+        doc, _ = read_plaintext_json(p)
+        plate = doc
+    _check_blank_4x3_plate(plate)
+    plate_sha = source_plate_sha256 or _plate_digest(plate)
+    out = copy.deepcopy(plate)
+    payload = {
+        "tracks": copy.deepcopy(extracted.get("tracks", [])),
+        "materials": copy.deepcopy(extracted.get("materials", {})),
+        "keyframe_graph_list": copy.deepcopy(extracted.get("keyframe_graph_list", [])),
+    }
+    extracted_typed = []
+    for track in payload["tracks"]:
+        if not (track.get("segments") if isinstance(track, dict) else None):
+            continue
+        ttype = str(track.get("type") or "")
+        if not ttype:
+            raise UnsafeSnippetError(["extracted track missing type"], code="invalid_extracted")
+        extracted_typed.append((ttype, track))
+    if not extracted_typed:
+        raise UnsafeSnippetError(["extracted has no segments"], code="empty_window")
+    routes = _resolve_target_tracks(out, target_track, {t for t, _ in extracted_typed})
+    for ttype, idx in routes.items():
+        target = out["tracks"][idx]
+        if target.get("type") != ttype:
+            raise UnsafeSnippetError(
+                ["target_track_type_mismatch:%s!=%s" % (target.get("type"), ttype)],
+                code="target_track_type_mismatch",
+            )
+        if target.get("segments"):
+            raise UnsafeSnippetError(
+                ["target_track_not_blank:index=%d" % idx], code="target_track_not_blank"
+            )
+
+    constants = _collect_constant_material_ids(out["materials"]) | _collect_constant_material_ids(
+        payload["materials"]
+    )
+    existing_ids = set()
+    _collect_all_local_ids(
+        {
+            "tracks": out["tracks"],
+            "materials": out["materials"],
+            "keyframe_graph_list": out["keyframe_graph_list"],
+        },
+        existing_ids,
+        constants,
+    )
+    old_ids = set()
+    _collect_all_local_ids(payload, old_ids, constants)
+    if slots and isinstance(slots, dict):
+        for s in slots.get("slots", []):
+            if _uid_like(s.get("material_id")):
+                old_ids.add(str(s["material_id"]).upper())
+    seed_base = str(extracted.get("source_sha256") or "")[:16]
+    seed_str = seed or (
+        seed_base + ":" + str(extracted.get("window_orig_us", "")) + ":" + plate_sha[:12]
+    )
+    id_map = {}
+    forbidden = existing_ids | old_ids
+    for old in sorted(old_ids):
+        candidate = str(uuid.uuid5(NAMESPACE, "%s:%s" % (seed_str, old))).upper()
+        suffix = 1
+        while candidate in forbidden or candidate in id_map.values():
+            candidate = str(uuid.uuid5(NAMESPACE, "%s:%s:%d" % (seed_str, old, suffix))).upper()
+            suffix += 1
+        id_map[old] = candidate
+    mapped = _remap_ids(payload, id_map, constants)
+
+    for ttype, track in extracted_typed:
+        idx = routes[ttype]
+        remapped_track = _remap_ids(track, id_map, constants)
+        out["tracks"][idx].setdefault("segments", []).extend(remapped_track["segments"])
+    for cat, items in mapped["materials"].items():
+        if not isinstance(items, list):
+            continue
+        bucket = out["materials"].setdefault(cat, [])
+        have = {str(m.get("id", "")).upper() for m in bucket if isinstance(m, dict)}
+        for m in items:
+            if isinstance(m, dict) and str(m.get("id", "")).upper() not in have:
+                bucket.append(m)
+                if m.get("id"):
+                    have.add(str(m["id"]).upper())
+    graph_have = {str(g.get("id", "")).upper() for g in out["keyframe_graph_list"] if isinstance(g, dict)}
+    for g in mapped["keyframe_graph_list"]:
+        if isinstance(g, dict) and str(g.get("id", "")).upper() not in graph_have:
+            out["keyframe_graph_list"].append(g)
+            if g.get("id"):
+                graph_have.add(str(g["id"]).upper())
+
+    new_dur = max(int(out.get("duration_us") or 0), int(extracted.get("duration_us") or 0))
+    out["duration_us"] = new_dur
+    out["duration"] = new_dur
+    if target_version:
+        out["new_version"] = target_version
+    out["window_orig_s"] = [round(x / 1e6, 6) for x in extracted.get("window_orig_us", [0, 0])]
+    out["source_sha256"] = extracted.get("source_sha256")
+    out["source_ref"] = extracted.get("source_ref")
+    out["source_type"] = extracted.get("source_type")
+    out["external_resources"] = list(plate.get("external_resources", [])) + list(
+        extracted.get("external_resources", [])
+    )
+    deps = copy.deepcopy(extracted.get("dependencies", {}))
+    for key in ("referenced_material_ids", "embedded_compound_ids"):
+        if key in deps and isinstance(deps[key], list):
+            deps[key] = [id_map.get(str(x).upper(), x) for x in deps[key]]
+    out["dependencies"] = deps
+    out["id_mapping"] = {
+        "algorithm": "uuid5(namespace, seed:old_id)",
+        "seed": seed_str,
+        "count": len(id_map),
+    }
+    if slots and isinstance(slots, dict):
+        new_slots = copy.deepcopy(slots)
+        for s in new_slots.get("slots", []):
+            mid = s.get("material_id")
+            if isinstance(mid, str):
+                s["material_id"] = id_map.get(mid.upper(), mid)
+            if isinstance(s.get("segment_ids"), list):
+                s["segment_ids"] = [id_map.get(str(x).upper(), x) for x in s["segment_ids"]]
+        out["slots"] = new_slots.get("slots", [])
+        out["slot_counts"] = new_slots.get("counts", {})
+    out["plate_sha256"] = plate_sha
+    out["injection_mode"] = "existing_4x3_plate_target_track"
+    out["target_tracks"] = {
+        ttype: {"index": idx, "type": out["tracks"][idx].get("type")}
+        for ttype, idx in sorted(routes.items())
+    }
+    out["validation_level"] = STRUCTURAL_ONLY
+    out[APPLICATION_VERIFIED] = False
+    out["staleness_status"] = "unverified_structural_only"
+    return out, id_map
+
+
+def reuse_snippet_to_plate(
+    extracted, plate, target_track, *, out_path=None, slots=None, seed=None, target_version=None
+):
+    """Inject + persist + disk-readback on an existing 4:3 plate; returns full result."""
+    plate_doc = plate
+    if isinstance(plate, (str, os.PathLike)):
+        plate_doc, _ = read_plaintext_json(plate)
+    injected, id_map = inject_into_plate(
+        extracted, plate_doc, target_track, slots=slots, seed=seed, target_version=target_version
+    )
+    # Pre-existing plate IDs are legitimately retained; only genuinely new IDs
+    # may be checked for old-ID leakage.
+    injected_old_ids = set(id_map) - _plate_local_ids(plate_doc)
+    if out_path is None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="native_plate_") as tmp:
+            p = _write_json(Path(tmp) / "reused_4x3.json", injected)
+            rb = verify_readback(
+                p, injected, expected_duration_us=injected["duration_us"], old_ids=injected_old_ids
+            )
+    else:
+        p = _write_json(out_path, injected)
+        rb = verify_readback(
+            p, injected, expected_duration_us=injected["duration_us"], old_ids=injected_old_ids
+        )
+    return {
+        "path": str(p) if out_path is not None else None,
+        "injected": injected,
+        "id_map": id_map,
+        "readback": rb,
+        "target_tracks": injected["target_tracks"],
+        "validation_level": STRUCTURAL_ONLY,
+        "application_verified": False,
+    }
+
+
+def validate_application_evidence(
+    evidence, *, expected_source_sha256=None, expected_runtime_version=None,
+    expected_plate_sha256=None,
+):
+    """Validate an independent real-device application test record (never fabricates one)."""
+    if not isinstance(evidence, dict):
+        if evidence is None:
+            evidence = {}
+        else:
+            return {
+                "valid": False,
+                "application_verified": False,
+                "checks": {},
+                "reasons": ["evidence_not_object"],
+            }
+    reasons, checks = [], {}
+    tid = str(evidence.get("independent_app_test_id") or "").strip()
+    checks["independent_app_test_id"] = bool(tid)
+    if not tid:
+        reasons.append("missing_independent_app_test_id")
+    kind = str(evidence.get("test_kind") or "")
+    checks["independent_application_test_kind"] = kind in APPLICATION_TEST_KINDS
+    if not checks["independent_application_test_kind"]:
+        reasons.append("missing_or_non_application_test_kind")
+    runtime = str(evidence.get("runtime_version") or "").strip()
+    checks["runtime_version"] = bool(runtime)
+    if not runtime:
+        reasons.append("missing_runtime_version")
+    if expected_runtime_version and runtime != str(expected_runtime_version):
+        checks["runtime_version_matches_current"] = False
+        reasons.append("runtime_version_mismatch")
+    src_sha = str(evidence.get("source_sha256") or "").strip()
+    checks["source_sha256"] = bool(src_sha)
+    if not src_sha:
+        reasons.append("missing_source_sha256")
+    if expected_source_sha256 and src_sha.lower() != str(expected_source_sha256).lower():
+        checks["source_digest_matches_original"] = False
+        reasons.append("source_digest_mismatch")
+    if expected_plate_sha256 and str(evidence.get("plate_sha256") or "").lower() != str(
+        expected_plate_sha256
+    ).lower():
+        checks["plate_digest_matches_injected"] = False
+        reasons.append("plate_digest_mismatch")
+    video = evidence.get("video_source")
+    video_ok = False
+    if isinstance(video, dict):
+        vsha = str(video.get("sha256") or "").strip()
+        vpath = str(video.get("path") or "").strip()
+        frames = video.get("frame_count")
+        vkind = str(video.get("kind") or "")
+        video_ok = (
+            bool(vsha)
+            and bool(vpath)
+            and isinstance(frames, int)
+            and not isinstance(frames, bool)
+            and frames >= 1
+            and vkind in VIDEO_SOURCE_KINDS
+            and not any(
+                vpath.lower().endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".json", ".webp")
+            )
+        )
+    checks["video_source_present"] = video_ok
+    if not video_ok:
+        reasons.append("missing_or_invalid_video_source")
+    if evidence.get(APPLICATION_VERIFIED) is True and reasons:
+        reasons.append("self_declared_application_verified_rejected")
+    valid = not reasons
+    return {
+        "valid": valid,
+        "application_verified": valid,
+        "checks": checks,
+        "reasons": reasons,
+    }
+
+
+def verify_same_frame_comparison(
+    comparison, evidence=None, *, expected_runtime_version=None, expected_source_sha256=None
+):
+    """Require independent application test + real video source for a same-frame verdict."""
+    empty = {
+        "status": "rejected_evidence_incomplete",
+        "same_frame": None,
+        "reasons": [],
+        "checks": {},
+        "validation_level": STRUCTURAL_ONLY,
+        "application_verified": False,
+    }
+    if not isinstance(comparison, dict):
+        empty["reasons"].append("comparison_not_object")
+        return empty
+    reasons, checks = empty["reasons"], empty["checks"]
+    kind = str(comparison.get("comparison_kind") or "")
+    checks["application_video_frame_comparison"] = kind in FRAME_COMPARISON_KINDS
+    if not checks["application_video_frame_comparison"]:
+        reasons.append("requires_independent_application_video_frame_comparison")
+    tid = str(comparison.get("independent_app_test_id") or "").strip()
+    checks["independent_app_test_id"] = bool(tid)
+    if not tid:
+        reasons.append("missing_independent_app_test_id")
+    vsha = str(comparison.get("video_source_sha256") or "").strip()
+    checks["video_source_sha256"] = bool(vsha)
+    if not vsha:
+        reasons.append("missing_video_source_sha256")
+    ft = comparison.get("frame_time_us")
+    fi = comparison.get("frame_index")
+    has_frame = (isinstance(ft, (int, float)) and not isinstance(ft, bool) and ft >= 0) or (
+        isinstance(fi, int) and not isinstance(fi, bool) and fi >= 0
+    )
+    checks["frame_locator_present"] = has_frame
+    if not has_frame:
+        reasons.append("missing_frame_locator")
+    exp = str(comparison.get("expected_frame_sha256") or "").strip()
+    obs = str(comparison.get("observed_frame_sha256") or "").strip()
+    checks["two_frame_digests"] = bool(exp and obs)
+    if not checks["two_frame_digests"]:
+        reasons.append("missing_expected_or_observed_frame_digest")
+    ev_obj = evidence if evidence is not None else comparison.get("application_evidence")
+    ev = validate_application_evidence(
+        ev_obj,
+        expected_runtime_version=expected_runtime_version,
+        expected_source_sha256=expected_source_sha256,
+    )
+    checks["application_evidence_valid"] = ev["valid"]
+    if not ev["valid"]:
+        reasons.extend("application_evidence:" + r for r in ev["reasons"])
+    else:
+        if tid != str(ev_obj.get("independent_app_test_id") or "").strip():
+            reasons.append("test_id_mismatch_with_evidence")
+        ev_vsha = str((ev_obj.get("video_source") or {}).get("sha256") or "").lower()
+        if vsha.lower() != ev_vsha:
+            reasons.append("video_source_sha256_mismatch_with_evidence")
+        rt = str(comparison.get("runtime_version") or "").strip()
+        if rt and ev_obj.get("runtime_version") and rt != ev_obj["runtime_version"]:
+            reasons.append("runtime_version_mismatch_with_evidence")
+        if expected_runtime_version and rt != str(expected_runtime_version):
+            reasons.append("runtime_version_differs_from_actual")
+    if reasons:
+        return empty
+    same = exp.lower() == obs.lower()
+    return {
+        "status": "verified_match" if same else "verified_mismatch",
+        "same_frame": same,
+        "reasons": [],
+        "checks": checks,
+        "validation_level": APPLICATION_VERIFIED,
+        "application_verified": True,
+        "independent_app_test_id": tid,
+        "video_source_sha256": vsha,
+    }
+
+
+def check_staleness(
+    record, *, runtime_version=None, current_source_sha256=None,
+    app_bundle=APP_BUNDLE_DEFAULT, structural_readback=None,
+):
+    """Detect staleness after software upgrades using actual runtime version + original digest."""
+    if not isinstance(record, dict):
+        raise UnsafeSnippetError(["record is not a JSON object"], code="invalid_record")
+    if runtime_version is None:
+        runtime_info = read_runtime_app_version(app_bundle)
+        runtime_version = runtime_info.get("runtime_version")
+    else:
+        runtime_info = {
+            "runtime_version": str(runtime_version),
+            "read_mode": "caller_supplied",
+            "application_launched": False,
+            "foreground_access": False,
+        }
+    recorded_sha = str(record.get("source_sha256") or "").lower()
+    digest_status = "unknown"
+    if current_source_sha256:
+        digest_status = (
+            "match" if recorded_sha == str(current_source_sha256).lower() else "mismatch"
+        )
+    ev = validate_application_evidence(record.get("application_evidence"))
+    claimed = record.get(APPLICATION_VERIFIED) is True
+    has_valid_app = claimed and ev["valid"]
+    reasons = []
+    if not has_valid_app:
+        status = "unverified_structural_only"
+        retest = True
+        reasons.append("no_valid_independent_application_evidence")
+    elif not runtime_version:
+        status = "unknown_runtime_version"
+        retest = True
+        reasons.append("runtime_version_unavailable")
+    elif str(record["application_evidence"].get("runtime_version")) != str(runtime_version):
+        status = "stale_runtime_upgrade"
+        retest = True
+        reasons.append(
+            "recorded_runtime:%s!=actual_runtime:%s"
+            % (record["application_evidence"].get("runtime_version"), runtime_version)
+        )
+    elif digest_status == "mismatch":
+        status = "stale_source_digest"
+        retest = True
+        reasons.append("recorded_source_sha256!=current_source_sha256")
+    elif digest_status == "unknown":
+        status = "current_runtime_unverified_source_digest"
+        retest = True
+        reasons.append("current_source_digest_not_supplied")
+    else:
+        status = "current"
+        retest = False
+    return {
+        "status": status,
+        "retest_required": retest,
+        "reasons": reasons,
+        "runtime_version": runtime_version,
+        "runtime_info": runtime_info,
+        "recorded_source_sha256": recorded_sha or None,
+        "current_source_sha256": str(current_source_sha256).lower()
+        if current_source_sha256
+        else None,
+        "source_digest_status": digest_status,
+        "structural": {
+            "validation_level": STRUCTURAL_ONLY,
+            "passed": bool(structural_readback.get("ok"))
+            if isinstance(structural_readback, dict)
+            else None,
+            "application_verified": False,
+        },
+        "application": {
+            "record_claim": claimed,
+            "evidence_valid": ev["valid"],
+            "evidence_reasons": ev["reasons"],
+            "verification_level": APPLICATION_VERIFIED if status == "current" else STRUCTURAL_ONLY,
+        },
+        "validation_level": STRUCTURAL_ONLY,
+        "application_verified": False,
+    }
+
+
+def staleness_report(
+    records, *, runtime_version=None, app_bundle=APP_BUNDLE_DEFAULT, source_digests=None
+):
+    """Batch staleness audit; ``records`` is a list of ``(label, record)`` or records."""
+    source_digests = source_digests or {}
+    rows, runtime_info = [], None
+    for item in records:
+        label, record = item if isinstance(item, tuple) and len(item) == 2 else (None, item)
+        digest = source_digests.get("*") or (
+            source_digests.get(label) if label is not None else None
+        )
+        row = check_staleness(
+            record,
+            runtime_version=runtime_version,
+            current_source_sha256=digest,
+            app_bundle=app_bundle,
+        )
+        if label is not None:
+            row["case"] = label
+        runtime_info = row["runtime_info"]
+        rows.append(row)
+    return {
+        "generated_at_utc": _utc_now(),
+        "runtime_info": runtime_info,
+        "status_counts": dict(Counter(r["status"] for r in rows)),
+        "retest_required_count": sum(1 for r in rows if r["retest_required"]),
+        "results": rows,
+        "validation_level": STRUCTURAL_ONLY,
+        "application_verified": False,
+        "disclaimer": "离线过期审计：结构检查与实际运行时版本/原件摘要比对，不执行应用实测。",
+    }
+
+
+def audit_native_trial(
+    trial_dir, *, runtime_version=None, app_bundle=APP_BUNDLE_DEFAULT, source_digests=None
+):
+    """Audit only injected case records inside ``trial_dir`` (never reads outside it)."""
+    root = Path(trial_dir).expanduser()
+    if not root.is_dir():
+        raise UnsafeSnippetError(["trial_dir does not exist"], code="invalid_trial_dir")
+    report_path = root / "report.json"
+    record = None
+    if report_path.is_file():
+        try:
+            record = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = None
+    cases = []
+    for p in sorted((root / "cases").glob("*/injected_4x3.json")):
+        if p.is_symlink() or not p.is_file():
+            continue
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            cases.append((p.parent.name, doc))
+    out = staleness_report(
+        cases if cases else ([("report", record)] if isinstance(record, dict) else []),
+        runtime_version=runtime_version,
+        app_bundle=app_bundle,
+        source_digests=source_digests,
+    )
+    out["trial_dir"] = str(root)
+    out["case_count"] = len(cases)
+    return out
+
+
 def _write_json(path, obj):
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1687,7 +2348,10 @@ def run_pipeline(
         "validation_scope": {
             "structural_verification": "JSON 结构、ID 换新与依赖闭包、时间窗裁净与时长、槽位映射、版本字段分布（已离线执行）",
             "application_field_test": "剪映客户端导入/预览/渲染实测（未执行，application_verified=false）",
+            "runtime_version_freshness": "后台只读实际运行时版本（Info.plist）与原件摘要，自动识别过期及批复测（离线审计）",
+            "same_frame_comparison": "同帧比对须具备独立应用实测记录与应用实录视频来源（本流水线不生成此类证据）",
         },
+        "runtime_app_version": read_runtime_app_version(),
         "inventory_counts": inv["counts"],
         "inventory_by_filename": inv["by_filename"],
         "preset_sample_count": len(inv.get("preset_samples", [])),
@@ -1745,6 +2409,20 @@ def main(argv=None):
     p_batch.add_argument("--versions", default=None, help="comma-separated, e.g. 127.0.0,137.0.0")
     p_batch.add_argument("--max-template-cases", type=int, default=4)
     p_batch.add_argument("--max-preset-cases", type=int, default=3)
+
+    p_reuse = sub.add_parser("reuse", help="inject plaintext snippet into existing 4:3 plate + target track")
+    p_reuse.add_argument("--extracted", required=True, help="extracted.json from extract command")
+    p_reuse.add_argument("--plate", required=True, help="existing 4:3 blank plate JSON")
+    p_reuse.add_argument("--target-track", required=True, help="index, track type, or JSON selector/routing map")
+    p_reuse.add_argument("--slots", default=None)
+    p_reuse.add_argument("--out", required=True)
+
+    p_stale = sub.add_parser("staleness", help="audit staleness by actual runtime version and source digest")
+    p_stale.add_argument("--record", default=None)
+    p_stale.add_argument("--trial-dir", default=None)
+    p_stale.add_argument("--runtime-version", default=None)
+    p_stale.add_argument("--source-digest", default=None)
+    p_stale.add_argument("--out", default=None)
 
     args = parser.parse_args(argv)
     if args.command == "inventory":
@@ -1842,6 +2520,71 @@ def main(argv=None):
                     "inventory_counts": report["inventory_counts"],
                     "version_compatibility_summary": report["version_compatibility_summary"],
                     "validation_level": report["validation_level"],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if args.command == "reuse":
+        extracted, _ = read_plaintext_json(args.extracted)
+        plate, _ = read_plaintext_json(args.plate)
+        slots = None
+        if args.slots:
+            slots, _ = read_plaintext_json(args.slots)
+        raw = args.target_track.strip()
+        try:
+            target = json.loads(raw)
+        except ValueError:
+            target = int(raw) if re.fullmatch(r"-?\d+", raw) else raw
+        result = reuse_snippet_to_plate(
+            extracted, plate, target, out_path=args.out, slots=slots
+        )
+        _write_json(
+            Path(args.out).with_name(Path(args.out).stem + "_readback.json"), result["readback"]
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "ok" if result["readback"]["ok"] else "readback_failed",
+                    "target_tracks": result["target_tracks"],
+                    "validation_level": result["validation_level"],
+                    "application_verified": result["application_verified"],
+                    "readback_errors": result["readback"]["errors"],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0 if result["readback"]["ok"] else 3
+    if args.command == "staleness":
+        digests = None
+        if args.trial_dir:
+            out = audit_native_trial(
+                args.trial_dir,
+                runtime_version=args.runtime_version,
+                source_digests={"*": args.source_digest} if args.source_digest else None,
+            )
+        elif args.record:
+            record, _ = read_plaintext_json(args.record)
+            out = check_staleness(
+                record,
+                runtime_version=args.runtime_version,
+                current_source_sha256=args.source_digest,
+            )
+        else:
+            parser.error("staleness requires --record or --trial-dir")
+        if args.out:
+            _write_json(args.out, out)
+        print(
+            json.dumps(
+                {
+                    "status": out.get("status"),
+                    "status_counts": out.get("status_counts"),
+                    "retest_required": out.get("retest_required"),
+                    "retest_required_count": out.get("retest_required_count"),
+                    "runtime_version": out.get("runtime_version")
+                    or (out.get("runtime_info") or {}).get("runtime_version"),
+                    "validation_level": out["validation_level"],
+                    "application_verified": out["application_verified"],
                 },
                 ensure_ascii=False,
             )

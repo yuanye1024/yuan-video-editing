@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""neon-geek-dark kit/pilot 离线试跑与换槽演示生成器。
+"""neon-geek-dark kit/pilot 离线试跑与换槽演示生成器（含证据增强）。
 
 用法（首参必须是 kit 路径，不写死任何私有路径）：
     ~/.agent-reach-venv/bin/python neon_pilot.py "<.../neon-geek-dark/kit>"
@@ -7,10 +7,17 @@
 仅读取：
     kit.parent / "neon-geek-dark.json" 的 source_video
     kit / "shot_coverage_audit.json" 的 G01-G11 时码
+    kit.parent / "references/" 下已批准的同片逐字稿与视觉手册（只读，用于原文与原始镜头索引）
     kit / "neon_geek_kit.py" 与 kit / "backgrounds/"
     pilot / "episode.json"（不存在时创建默认可换内容）
 
-仅写入 kit / "pilot" 下由本脚本拥有的产物；无网络、无音乐生成、无 GUI 操作。
+仅写入 kit / "pilot" 下由本脚本拥有的产物；保留旧产物，无网络、无音乐生成、无 GUI 操作。
+新增产物：clip_evidence.json/.md（11 切片原文/动作/起音/对齐）、full_film_charts.html/.png
+（整片切点密度与音量起伏条图）、clip_provenance.html/.json（原始镜头↔切片↔听点来源）、
+same_moment_selfcheck.html 与 selfcheck/（同刻并排自检）。
+
+口径红线：帧差峰、RMS 上升沿、silencedetect 均为检测代理量；逐字稿与镜头语义来自同片明确记录；
+混合音轨未做声源分离，禁止把代理量冒称测得「回弹」或「音效」。
 """
 
 from __future__ import annotations
@@ -31,6 +38,16 @@ AUDIO_RATE = 16000
 DIFF_W, DIFF_H = 160, 90
 CUT_DIFF_THRESHOLD = 18.0
 FPS = 30
+
+# 已批准的大师外部参考中的同片明确记录（只读解析，绝不猜测文字）
+TRANSCRIPT_MD = "大师工作流_口播叙事与故事弧线拆解.md"
+MANUAL_MD = "大师荧光暗黑极客风_视觉与剪辑风格参考手册.md"
+CLIP_FPS = 10
+CLIP_W, CLIP_H = 320, 180
+CHANGE_DIFF_THRESHOLD = 6.0  # 320x180 10fps 相邻帧均值绝对差代理阈值
+ONSET_RISE_DB = 6.0          # 10ms hop RMS 上升沿代理阈值
+ONSET_FLOOR_DB = -45.0
+FULL_FILM_BIN_S = 10.0
 
 # 固定 11 条切片规格：每组时码均取自 shot_coverage_audit.json 的 G01-G11
 CLIP_SPECS = [
@@ -58,6 +75,33 @@ LISTEN_SPECS = [
     (470.00, 1.20, "G07", "扇形帧展开起势"),
     (560.00, 1.20, "G11", "逐轨扫描收束"),
 ]
+
+# 旧听点文件名别名对应的事实来源口径（不改名以保留旧产物链接）
+LISTEN_FACTUAL = {
+    1: "原片 00:00.50–00:01.70 混合音轨窗口（开场口播+配乐），并非孤立起音音效",
+    2: "原片 00:32.20–00:33.80 混合音轨窗口（Part.01 章节卡空拍段），非 G05 导图事件",
+    3: "原片 02:13.20–02:15.00 混合音轨窗口（Part.02 章节卡空拍段），非 G05 导图事件",
+    4: "原片 03:22.50–03:23.70 混合音轨窗口（G09 双轨缺口口播段）",
+    5: "原片 04:22.00–04:23.20 混合音轨窗口（G06 提示词口播段）",
+    6: "原片 05:56.10–05:57.70 混合音轨窗口（Part.03 章节卡空拍段），非 G08 文档事件",
+    7: "原片 07:50.00–07:51.20 混合音轨窗口（G07 首帧口播段）",
+    8: "原片 09:20.00–09:21.20 混合音轨窗口（G11 气口提示词口播段），非 09:46 NLE 扫描",
+}
+
+# 11 条切片的画面语义描述：来自参考手册逐段索引 + 实际抽帧核对，非运动学测量结论
+CLIP_ACTION_NOTES = {
+    "G01": "暗底「30万人」巨字 + 居中竖屏真机评论气泡错峰弹出，底部硬切字幕（参考手册 §10 00:00–00:04）",
+    "G02": "真人居中口播 + 左侧 Opus5.5 倾斜封面卡，底部硬切字幕（§10 00:04–00:12）",
+    "G03": "暗底横向 01/02/03 编号步骤卡 + 左下圆形 PiP，底部硬切字幕（§10 00:17–00:23）",
+    "G04": "Part.01 准备工作章节卡 + 4 枚预览卡与锁头/荧光框，无口播字幕（§10 00:31–00:34）",
+    "G05": "左真人 + 右暗毛玻璃虚线导图「视频制作→画面/配音」，底部硬切字幕（§10 02:15–02:22）",
+    "G06": "暖白提示词卡五段式、非活跃压灰 + 左下圆形 PiP，底部硬切字幕（§10 04:22–04:55）",
+    "G07": "纯白底 3D 层叠视频帧扇形展开 + 左下圆形 PiP，底部硬切字幕（§10 07:38–07:53 / M09）",
+    "G08": "白底文档/对话界面 + 暗幕聚光挖孔 + 左下圆形 PiP，底部硬切字幕（§10 00:24–00:31）",
+    "G09": "暗底橙色吉祥物 + 双轨长度缺口示意，底部硬切字幕（§10 03:21–03:37 / M04）",
+    "G10": "数字人全屏避坑口播 + 左下圆形 PiP 与要点叠出，底部硬切字幕（§10 07:55–08:11）",
+    "G11": "气口剪气口提示词白卡 + 左下圆形 PiP，底部硬切字幕（§10 09:02–09:26；本窗口非 09:46 NLE 扫描）",
+}
 
 # 演示片 6 场景时间轴（总长 28.0s，4:3 1920x1440）
 SCENES = [
@@ -290,6 +334,756 @@ def merge_ranges(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]
 
 def safe_name(s: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fff-]+", "_", s).strip("_")[:24]
+
+
+def tc_to_s(tc: str) -> float:
+    """解析 MM:SS(.xx) 或 HH:MM:SS(.xx) 时间码；失败抛 ValueError。"""
+    bits = [float(x) for x in tc.strip().split(":")]
+    if len(bits) == 2:
+        return bits[0] * 60.0 + bits[1]
+    if len(bits) == 3:
+        return bits[0] * 3600.0 + bits[1] * 60.0 + bits[2]
+    raise ValueError(f"unsupported timecode: {tc}")
+
+
+def overlap_s(a1: float, b1: float, a2: float, b2: float) -> float:
+    return max(0.0, min(b1, b2) - max(a1, a2))
+
+
+def parse_transcript_md(text: str) -> tuple[list[dict], list[dict]]:
+    """从已批准的同片逐字稿 Markdown 解析逐句口播与章节过场记录。
+
+    只解析 §1.2 明确标注时间码的逐字稿表与章节过场行；不做任何文字推测。
+    """
+    body = text.split("### 1.3", 1)[0]
+    section = "§1.2 逐句建档"
+    sentences: list[dict] = []
+    chapter_cards: list[dict] = []
+    row_re = re.compile(
+        r"^\|\s*(\d{2}:\d{2}(?:\.\d{2})?)[–-](\d{2}:\d{2}(?:\.\d{2})?)\s*\|([^|]*)\|([^|]*)\|"
+    )
+    card_re = re.compile(
+        r"^\*(\d{2}:\d{2}(?:\.\d{2})?)–(\d{2}:\d{2}(?:\.\d{2})?)\s+章节过场动画[:：]\s*(.+?)\*"
+    )
+    for line in body.splitlines():
+        m = row_re.match(line)
+        if m:
+            sentences.append(
+                {
+                    "start_s": tc_to_s(m.group(1)),
+                    "end_s": tc_to_s(m.group(2)),
+                    "tag": m.group(3).strip(),
+                    "text": m.group(4).strip(),
+                    "source_section": section,
+                }
+            )
+            continue
+        mc = card_re.match(line.strip())
+        if mc:
+            note = mc.group(3).strip()
+            pause = re.search(r"对应停顿\s*(\d{1,3}\.\d{2})[–-](\d{1,3}\.\d{2})", note)
+            chapter_cards.append(
+                {
+                    "start_s": tc_to_s(mc.group(1)),
+                    "end_s": tc_to_s(mc.group(2)),
+                    "text": note,
+                    "pause_s": [float(pause.group(1)), float(pause.group(2))] if pause else None,
+                    "source_section": section,
+                }
+            )
+    sentences.sort(key=lambda r: r["start_s"])
+    chapter_cards.sort(key=lambda r: r["start_s"])
+    return sentences, chapter_cards
+
+
+def parse_shot_index_md(text: str) -> list[dict]:
+    """解析参考手册 §10 的逐段原始镜头总索引。"""
+    body = text.split("## 维度 10", 1)[-1].split("## 维度 11", 1)[0]
+    out: list[dict] = []
+    row_re = re.compile(r"^\|\s*`(\d{2}:\d{2}(?:[–-]\d{2}:\d{2})?)`\s*\|([^|]*)\|([^|]*)\|([^|]*)\|")
+    for line in body.splitlines():
+        m = row_re.match(line)
+        if not m:
+            continue
+        rng = m.group(1)
+        parts = re.split(r"[–-]", rng)
+        a = tc_to_s(parts[0])
+        b = tc_to_s(parts[1]) if len(parts) > 1 else a + 1.0
+        out.append(
+            {
+                "range": rng,
+                "start_s": a,
+                "end_s": b,
+                "chapter": m.group(2).strip(),
+                "visual": m.group(3).strip(),
+                "mode": m.group(4).strip(),
+                "source_section": "§10 逐段总索引",
+            }
+        )
+    return out
+
+
+def parse_sfx_map_md(text: str) -> list[dict]:
+    """解析参考手册 §8.2 的高频微音效映射表（语义标注，非本脚本测得）。"""
+    body = text.split("### 8.2", 1)[-1].split("## 维度 9", 1)[0]
+    out: list[dict] = []
+    for line in body.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or cells[0].startswith("视觉动作") or set(cells[0]) <= {"-", ":"}:
+            continue
+        out.append(
+            {
+                "visual_action": cells[0],
+                "sfx_type_claim": cells[1],
+                "timecodes": cells[2],
+                "source_section": "§8.2 高频微音效映射表（他人语义标注，非声源分离实测）",
+            }
+        )
+    return out
+
+
+def load_reference_records(kit: Path) -> tuple[list[dict], list[dict], list[dict], list[dict], list[str]]:
+    """只读解析已批准大师外部参考中的明确记录；缺文件则如实留空并记录缺口。"""
+    refs = kit.parent / "references"
+    gaps: list[str] = []
+    sentences: list[dict] = []
+    chapter_cards: list[dict] = []
+    shot_index: list[dict] = []
+    sfx_map: list[dict] = []
+    tp, mp = refs / TRANSCRIPT_MD, refs / MANUAL_MD
+    if tp.is_file():
+        sentences, chapter_cards = parse_transcript_md(tp.read_text(encoding="utf-8"))
+        if not sentences:
+            gaps.append(f"逐字稿表解析为空：{TRANSCRIPT_MD}")
+    else:
+        gaps.append(f"同片逐字稿记录缺失：{TRANSCRIPT_MD}（11 切片原文如实留缺口）")
+    if mp.is_file():
+        mtext = mp.read_text(encoding="utf-8")
+        shot_index = parse_shot_index_md(mtext)
+        sfx_map = parse_sfx_map_md(mtext)
+        if not shot_index:
+            gaps.append(f"逐段镜头总索引解析为空：{MANUAL_MD}")
+    else:
+        gaps.append(f"视觉/镜头手册缺失：{MANUAL_MD}（原始镜头映射如实留缺口）")
+    return sentences, chapter_cards, shot_index, sfx_map, gaps
+
+
+def extract_clip_transcript(clip: dict, sentences: list[dict], chapter_cards: list[dict]) -> dict:
+    """按切片来源时码提取同片逐字稿原文；逐字边界未标定时明确标注缺口。"""
+    a, b = clip["start_s"], clip["start_s"] + clip["duration_s"]
+    spoken = []
+    for r in sentences:
+        ov = overlap_s(a, b, r["start_s"], r["end_s"])
+        if ov > 0.0:
+            spoken.append(
+                {
+                    "start_s": r["start_s"],
+                    "end_s": r["end_s"],
+                    "tag": r["tag"],
+                    "text": r["text"],
+                    "overlap_s": round(ov, 3),
+                    "word_level_boundary_known": r["start_s"] >= a and r["end_s"] <= b,
+                    "source_section": r["source_section"],
+                }
+            )
+    cards = []
+    for r in chapter_cards:
+        ov = overlap_s(a, b, r["start_s"], r["end_s"])
+        if ov > 0.0:
+            cards.append(
+                {
+                    "start_s": r["start_s"],
+                    "end_s": r["end_s"],
+                    "overlap_s": round(ov, 3),
+                    "text": r["text"],
+                    "pause_s": r["pause_s"],
+                    "source_section": r["source_section"],
+                }
+            )
+    if spoken:
+        verbatim = " ".join(x["text"] for x in spoken)
+        exact = all(x["word_level_boundary_known"] for x in spoken)
+        gap = None if exact else "同片逐字稿仅给整句时间码；切片边界位于句内，逐字起止未标定"
+    elif cards:
+        verbatim = None
+        gap = "该窗口落在章节过场动画（无口播逐字稿），不做文字猜测"
+    else:
+        verbatim = None
+        gap = "同片逐字稿/口播记录中无该窗口对应句，如实留缺口"
+    return {
+        "has_transcript": bool(spoken),
+        "verbatim_in_window": verbatim,
+        "gap_or_caveat": gap,
+        "speech_records": spoken,
+        "chapter_card_records": cards,
+        "speech_overlap_total_s": round(sum(x["overlap_s"] for x in spoken), 3),
+        "source_files": [TRANSCRIPT_MD],
+    }
+
+
+def decode_frames_series(path: Path, fps: int, w: int, h: int) -> np.ndarray:
+    raw = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            f"fps={fps},scale={w}:{h}",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        timeout=300,
+    )
+    return np.frombuffer(raw, dtype=np.uint8).reshape((-1, h, w, 3)).astype(np.float32)
+
+
+def frame_diff_series(frames: np.ndarray) -> list[float]:
+    if len(frames) < 2:
+        return []
+    d = np.mean(np.abs(frames[1:] - frames[:-1]), axis=(1, 2, 3))
+    return [round(float(x), 3) for x in d]
+
+
+def measure_visual_changes(diffs: list[float], fps: int, threshold: float) -> dict:
+    """返回帧差代理峰与低变化停留段；不推断弹性回弹或动效语义。"""
+    peaks = []
+    for i, v in enumerate(diffs):
+        if v < threshold:
+            continue
+        left = diffs[i - 1] if i > 0 else 0.0
+        right = diffs[i + 1] if i + 1 < len(diffs) else 0.0
+        if v >= left and v >= right:
+            peaks.append({"rel_t": round((i + 1) / fps, 3), "diff": v})
+    peaks.sort(key=lambda x: x["diff"], reverse=True)
+    dwell = []
+    start = 0
+    for i in range(len(diffs) + 1):
+        low = i < len(diffs) and diffs[i] < threshold
+        if not low:
+            if i > start:
+                dwell.append({"start_t": round(start / fps, 3), "end_t": round(i / fps, 3), "dwell_s": round((i - start) / fps, 3)})
+            start = i + 1
+    return {
+        "proxy_threshold": threshold,
+        "peaks_top": peaks[:6],
+        "peak_count": len(peaks),
+        "max_diff": max(diffs) if diffs else 0.0,
+        "mean_diff": round(float(np.mean(diffs)), 3) if diffs else 0.0,
+        "low_change_dwell_segments": sorted(dwell, key=lambda x: x["dwell_s"], reverse=True)[:5],
+    }
+
+
+def detect_audio_onsets(
+    audio: np.ndarray, start_s: float, dur_s: float, hop_s: float = 0.01,
+    rise_db: float = ONSET_RISE_DB, floor_db: float = ONSET_FLOOR_DB,
+    source_offset_s: float = 0.0,
+) -> list[dict]:
+    """10ms hop RMS 上升沿代理检测；仅报告混合音轨包络变化，不识别音效/人声类别。"""
+    a = max(0, int(round(start_s * AUDIO_RATE)))
+    b = min(len(audio), int(round((start_s + dur_s) * AUDIO_RATE)))
+    if b <= a:
+        return []
+    seg = audio[a:b]
+    hop = max(1, int(round(hop_s * AUDIO_RATE)))
+    n = len(seg) // hop
+    if n < 3:
+        return []
+    windows = seg[: n * hop].reshape((n, hop))
+    rms = 20.0 * np.log10(np.sqrt(np.mean(windows * windows, axis=1)) + 1e-9)
+    out: list[dict] = []
+    last = -1.0
+    for i in range(3, n):
+        prev = float(np.max(rms[i - 3 : i]))
+        rise = float(rms[i] - prev)
+        t = start_s + i * hop_s
+        if rise >= rise_db and rms[i] >= floor_db and t - last > 0.12:
+            out.append(
+                {
+                    "rel_t": round(t - start_s, 3),
+                    "source_t": round(source_offset_s + t, 3),
+                    "frame_30fps": int(round((t - start_s) * FPS)),
+                    "rise_db": round(rise, 2),
+                    "rms_dbfs": round(float(rms[i]), 2),
+                }
+            )
+            last = t
+    return out[:12]
+
+
+def align_evidence(clip: dict, transcript: dict, visual: dict, onsets: list[dict]) -> dict:
+    """口播记录 / 画面帧差峰 / 音频起音候选的同刻时间邻近证据（代理量，不证明音效）。"""
+    events = []
+    for rec in transcript["speech_records"]:
+        onsets_before = [o["source_t"] for o in onsets if o["source_t"] <= rec["start_s"]]
+        nearest_onset = min(onsets, key=lambda o: abs(o["source_t"] - rec["start_s"])) if onsets else None
+        peaks = [
+            {"source_t": round(clip["start_s"] + p["rel_t"], 3), "diff": p["diff"]}
+            for p in visual["peaks_top"]
+        ]
+        nearest_peak = min(peaks, key=lambda p: abs(p["source_t"] - rec["start_s"])) if peaks else None
+        events.append(
+            {
+                "record_start_s": rec["start_s"],
+                "record_end_s": rec["end_s"],
+                "text": rec["text"],
+                "onsets_within_record": len([o for o in onsets if rec["start_s"] <= o["source_t"] <= rec["end_s"]]),
+                "onsets_before_record": len(onsets_before),
+                "nearest_onset_delta_s": round(nearest_onset["source_t"] - rec["start_s"], 3) if nearest_onset else None,
+                "nearest_visual_peak_delta_s": round(nearest_peak["source_t"] - rec["start_s"], 3) if nearest_peak else None,
+            }
+        )
+    return {
+        "kind": "时间邻近代理证据（口播记录 vs 混合音轨起音候选 vs 缩略帧差峰）",
+        "events": events,
+        "claim_boundary": "原音轨含 BGM+口播+可能音效且未做声源分离；起音候选不能判定为动作音效，帧差峰不证明回弹或弹性参数。",
+    }
+
+
+def parse_sfx_timecodes(tc_str: str) -> list[float]:
+    return [tc_to_s(x) for x in re.findall(r"\d{2}:\d{2}", tc_str)]
+
+
+def build_clip_evidence(
+    pilot: Path,
+    clips: list[dict],
+    source: Path,
+    sentences: list[dict],
+    chapter_cards: list[dict],
+    shot_index: list[dict],
+    sfx_map: list[dict],
+    ref_gaps: list[str],
+) -> dict:
+    """为 11 条既有切片生成原文、画面、起音、停留与对齐证据。"""
+    out: list[dict] = []
+    for c in clips:
+        clip_path = pilot / c["path"]
+        a, b = c["start_s"], c["start_s"] + c["duration_s"]
+        tr = extract_clip_transcript(c, sentences, chapter_cards)
+        diffs = frame_diff_series(decode_frames_series(clip_path, CLIP_FPS, CLIP_W, CLIP_H))
+        visual = measure_visual_changes(diffs, CLIP_FPS, CHANGE_DIFF_THRESHOLD)
+        for p in visual["peaks_top"]:
+            p["source_t"] = round(a + p["rel_t"], 3)
+        onsets = detect_audio_onsets(
+            decode_audio_mono(clip_path), 0.0, c["duration_s"], source_offset_s=a
+        )
+        align = align_evidence(c, tr, visual, onsets)
+        shots = []
+        for s in shot_index:
+            ov = overlap_s(a, b, s["start_s"], s["end_s"])
+            if ov > 0:
+                shots.append({**s, "overlap_s": round(ov, 3)})
+        claim_hits = []
+        for s in sfx_map:
+            hits = [t for t in parse_sfx_timecodes(s["timecodes"]) if a <= t <= b]
+            if hits:
+                claim_hits.append({**s, "timecodes_s": hits})
+        dwell = visual["low_change_dwell_segments"]
+        out.append(
+            {
+                "index": c["index"],
+                "group": c["group"],
+                "name": c["name"],
+                "path": c["path"],
+                "source_timecode": c["source_timecode"],
+                "start_s": a,
+                "end_s": b,
+                "duration_s": c["duration_s"],
+                "duration_and_dwell": {
+                    "clip_duration_s": c["duration_s"],
+                    "speech_record_overlap_s": tr["speech_overlap_total_s"],
+                    "longest_low_change_dwell_s": dwell[0]["dwell_s"] if dwell else 0.0,
+                    "visual_change_peak_count": visual["peak_count"],
+                    "audio_onset_candidate_count": len(onsets),
+                },
+                "transcript": tr,
+                "visual_action_semantic": CLIP_ACTION_NOTES.get(c["group"], "参考手册语义标注缺失"),
+                "matched_original_shots": shots[:6],
+                "sfx_semantic_claims_from_manual": claim_hits[:6],
+                "visual_change_peaks_proxy": visual,
+                "audio_onset_candidates_proxy": onsets,
+                "alignment_evidence": align,
+            }
+        )
+    return {
+        "source_video_basename": source.name,
+        "reference_files": [TRANSCRIPT_MD, MANUAL_MD],
+        "reference_gaps": ref_gaps,
+        "proxy_vs_semantics": {
+            "proxy": [
+                "相邻缩略帧均值绝对差峰（320x180 / 10fps，阈值 6.0）：画面变化代理量，不是回弹或缓动测量",
+                "16kHz 单声道 10ms RMS 上升沿（≥6dB 且 ≥-45dBFS）：混合音轨起音候选，不是动作音效或人声分类",
+                "volumedetect / silencedetect / 1fps 帧差：整片统计代理量，非 LUFS 或人工逐帧标注",
+            ],
+            "semantics": [
+                "逐句口播原文来自同片逐字稿 §1.2，按来源时码重叠提取；句内逐字边界未标定时如实标注",
+                "画面动作来自参考手册 §10 逐段索引与抽帧核对；音效类型映射来自 §8.2 他人语义标注，非本脚本声源分离测得",
+            ],
+        },
+        "clips": out,
+    }
+
+
+def write_clip_evidence(pilot: Path, evidence: dict) -> None:
+    (pilot / "clip_evidence.json").write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    lines = [
+        "# 11 条切片逐条证据（clip_evidence.md）",
+        "",
+        "> 与 `clip_evidence.json` 同源。逐字原文只取自同片明确逐字稿；帧差峰与起音候选均为检测代理量，不冒称测得回弹或音效。",
+        "",
+        f"- 参考记录：`{TRANSCRIPT_MD}`（§1.2 逐句建档）、`{MANUAL_MD}`（§10/§8.2）",
+    ]
+    for g in evidence["reference_gaps"]:
+        lines.append(f"- 记录缺口：{g}")
+    lines += ["", "## 代理量 vs 语义口径", ""]
+    for k in ("proxy", "semantics"):
+        for item in evidence["proxy_vs_semantics"][k]:
+            lines.append(f"- {k}：{item}")
+    for c in evidence["clips"]:
+        tr = c["transcript"]
+        vp = c["visual_change_peaks_proxy"]
+        dd = c["duration_and_dwell"]
+        lines += [
+            "",
+            f"## {c['index']:02d}. {c['group']} · {c['name']}（`{c['path']}`）",
+            "",
+            f"- 来源时码：`{fmt_tc(c['start_s'])}–{fmt_tc(c['end_s'])}`（{c['source_timecode']}，{c['duration_s']:.2f}s）",
+            f"- 画面动作语义（参考手册/抽帧核对，非运动学测量）：{c['visual_action_semantic']}",
+            f"- 原始镜头索引："
+            + ("；".join(f"{s['range']} {s['chapter']} {s['mode']}" for s in c["matched_original_shots"]) or "无匹配"),
+            f"- 口播原文（同片逐字稿 §1.2）：{tr['verbatim_in_window'] or '【缺口】' + str(tr['gap_or_caveat'])}",
+        ]
+        if tr["speech_records"]:
+            for r in tr["speech_records"]:
+                lines.append(
+                    f"  - `{fmt_tc(r['start_s'])}–{fmt_tc(r['end_s'])}`（窗口重叠 {r['overlap_s']:.2f}s，整句边界={'已知' if r['word_level_boundary_known'] else '跨窗口，逐字边界未标定'}）[{r['tag']}] {r['text']}"
+                )
+        if tr["chapter_card_records"]:
+            for r in tr["chapter_card_records"]:
+                lines.append(f"  - 章节过场记录 `{fmt_tc(r['start_s'])}–{fmt_tc(r['end_s'])}`（重叠 {r['overlap_s']:.2f}s）：{r['text']}")
+        if tr["gap_or_caveat"]:
+            lines.append(f"- 原文缺口/边界说明：{tr['gap_or_caveat']}")
+        peaks = ", ".join(f"+{p['rel_t']:.2f}s / 源{fmt_tc(p['source_t'])} (Δ={p['diff']})" for p in vp["peaks_top"][:5]) or "无超阈值峰"
+        lines.append(f"- 实测画面变化时点（帧差代理峰，{CLIP_W}x{CLIP_H}@{CLIP_FPS}fps，阈值 {CHANGE_DIFF_THRESHOLD}）：{peaks}")
+        onsets = ", ".join(
+            f"+{o['rel_t']:.2f}s / 源{fmt_tc(o['source_t'])} / 第{o['frame_30fps']}帧 (+{o['rise_db']}dB)"
+            for o in c["audio_onset_candidates_proxy"][:6]
+        ) or "无超阈值上升沿"
+        lines.append(f"- 音频起音帧（混合音轨 RMS 上升沿代理，30fps 帧号）：{onsets}")
+        lines.append(
+            f"- 时长/停留：切片 {dd['clip_duration_s']:.2f}s，口播记录重叠 {dd['speech_record_overlap_s']:.2f}s，"
+            f"最长低变化停留 {dd['longest_low_change_dwell_s']:.2f}s，变化峰 {dd['visual_change_peak_count']} 个，起音候选 {dd['audio_onset_candidate_count']} 个"
+        )
+        ev = c["alignment_evidence"]["events"]
+        if ev:
+            lines.append("- 口播与音画对齐证据（时间邻近代理）：")
+            for e in ev[:4]:
+                do = "无起音候选" if e["nearest_onset_delta_s"] is None else f"{e['nearest_onset_delta_s']:+.3f}s"
+                dp = "无变化峰" if e["nearest_visual_peak_delta_s"] is None else f"{e['nearest_visual_peak_delta_s']:+.3f}s"
+                lines.append(
+                    f"  - 口播起 `{fmt_tc(e['record_start_s'])}`：窗口内起音候选 {e['onsets_within_record']} 个，"
+                    f"最近起音差 {do}，最近帧差峰差 {dp}"
+                )
+        else:
+            lines.append("- 口播与音画对齐证据：无重叠口播记录（章节卡或留缺口）")
+        if c["sfx_semantic_claims_from_manual"]:
+            claims = "；".join(
+                f"{','.join(fmt_tc(t) for t in s['timecodes_s'])}→{s['sfx_type_claim']}"
+                for s in c["sfx_semantic_claims_from_manual"][:3]
+            )
+            lines.append(f"- 参考手册 §8.2 音效语义标注（非本脚本声源分离测得）：{claims}")
+    (pilot / "clip_evidence.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def build_full_film_bins(diffs: list[float], audio: np.ndarray, total_dur: float,
+                         hard_cuts: list[int], bin_s: float = FULL_FILM_BIN_S) -> list[dict]:
+    """按 10s 桶汇总 1fps 切点密度与每秒 RMS 音量起伏（均为代理量）。"""
+    rms_1s = [rms_db(audio, i, min(1.0, total_dur - i)) for i in range(int(math.ceil(total_dur)))]
+    bins = []
+    n = int(math.ceil(total_dur / bin_s))
+    for k in range(n):
+        a, b = k * bin_s, min(total_dur, (k + 1) * bin_s)
+        cuts = len([c for c in hard_cuts if a <= c < b])
+        vals = [rms_1s[i] for i in range(int(a), min(len(rms_1s), int(math.ceil(b))))]
+        bins.append(
+            {
+                "start_s": round(a, 2),
+                "end_s": round(b, 2),
+                "cut_count": cuts,
+                "cut_density_per_min": round(cuts / ((b - a) / 60.0), 2),
+                "rms_mean_dbfs": round(float(np.mean(vals)), 2) if vals else None,
+                "rms_min_dbfs": round(float(np.min(vals)), 2) if vals else None,
+                "rms_max_dbfs": round(float(np.max(vals)), 2) if vals else None,
+                "rms_swing_db": round(float(np.max(vals) - np.min(vals)), 2) if vals else None,
+            }
+        )
+    return bins
+
+
+def render_full_film_chart_png(pilot: Path, bins: list[dict], font_loader=None) -> None:
+    """Pillow 绘制整片切点密度与音量起伏双条图。"""
+    from PIL import ImageFont
+
+    if font_loader:
+        f_title = font_loader("heavy", 30)
+        f_label = font_loader("bold", 18)
+        f_small = font_loader("bold", 14)
+    else:
+        f_title = ImageFont.load_default()
+        f_label = f_title
+        f_small = f_title
+    left, right, top = 90, 40, 90
+    row_h, gap = 250, 60
+    chart_w = 1560
+    n = max(1, len(bins))
+    bw = (chart_w - left - right) / n
+    h = top * 2 + row_h * 2 + gap
+    im = Image.new("RGB", (chart_w + left + right, h), "#080909")
+    d = ImageDraw.Draw(im)
+    d.text((left, 26), "整片原片切点密度与音量起伏条图（10s 桶 · 检测代理量）", font=f_title, fill="#F3F4F6")
+    d.text((left, 64), "上：1fps 帧差>18 硬切密度(次/分) ｜ 下：1s RMS 音量起伏(dBFS，条 min..max，青线均值)", font=f_small, fill="#9CA3AF")
+    max_dens = max(12.0, max((b["cut_density_per_min"] for b in bins), default=0.0))
+    y0, y1 = top + 22, top + row_h - 22
+    d.rectangle((left, top, chart_w + left, top + row_h - 4), outline="#2A2E35", width=2)
+    d.text((12, top + 8), "次/分", font=f_small, fill="#CDFF32")
+    for i, b in enumerate(bins):
+        x = left + i * bw
+        bh = (b["cut_density_per_min"] / max_dens) * (y1 - y0)
+        d.rectangle((x + 1, y1 - bh, x + max(2, bw - 2), y1), fill="#CDFF32")
+    y2, y3 = top + row_h + gap + 22, top + row_h + gap + row_h - 22
+    d.rectangle((left, top + row_h + gap, chart_w + left, top + row_h * 2 + gap - 4), outline="#2A2E35", width=2)
+    d.text((12, top + row_h + gap + 8), "dBFS", font=f_small, fill="#00F0FF")
+    lo, hi = -60.0, 0.0
+    def y_db(v: float) -> float:
+        return y3 - (max(lo, min(hi, v)) - lo) / (hi - lo) * (y3 - y2)
+    for i, b in enumerate(bins):
+        x = left + i * bw
+        if b["rms_min_dbfs"] is None:
+            continue
+        d.rectangle((x + 1, y_db(b["rms_max_dbfs"]), x + max(2, bw - 2), y_db(b["rms_min_dbfs"])), fill="#2F88FF")
+        my = y_db(b["rms_mean_dbfs"])
+        d.rectangle((x + 1, my - 2, x + max(2, bw - 2), my + 2), fill="#00F0FF")
+    for k in range(0, len(bins) + 1, 6):
+        x = left + k * bw
+        sec = k * FULL_FILM_BIN_S
+        d.line((x, top, x, top + row_h * 2 + gap - 4), fill="#20252B", width=1)
+        d.text((x + 2, top + row_h * 2 + gap + 4), f"{int(sec // 60):02d}:{int(sec % 60):02d}", font=f_small, fill="#9CA3AF")
+    d.text((left, h - 26), "口径：帧差与 RMS 均为检测代理量；与参考手册 §9.1 人工场景切点 88 次/71 段不是同一测量方法。", font=f_small, fill="#9CA3AF")
+    im.save(pilot / "full_film_charts.png")
+
+
+def write_full_film_charts_html(pilot: Path, pacing: dict, bins: list[dict]) -> None:
+    w, h = 1520, 760
+    left, right = 70, 30
+    plot_w = w - left - right
+    bw = plot_w / max(1, len(bins))
+    max_d = max(12.0, max((b["cut_density_per_min"] for b in bins), default=0.0))
+    bars_d, bars_v, ticks = [], [], []
+    for i, b in enumerate(bins):
+        x = left + i * bw
+        bh = b["cut_density_per_min"] / max_d * 260
+        bars_d.append(f'<rect x="{x:.1f}" y="{300 - bh:.1f}" width="{max(2, bw - 2):.1f}" height="{bh:.1f}" fill="#CDFF32"><title>{fmt_tc(b["start_s"])}–{fmt_tc(b["end_s"])} 切点 {b["cut_count"]} 次 / {b["cut_density_per_min"]} 次每分</title></rect>')
+        lo, hi = -60.0, 0.0
+        def ydb(v):
+            return 680 - (max(lo, min(hi, v)) - lo) / (hi - lo) * 240
+        top_v, bot_v = ydb(b["rms_max_dbfs"]), ydb(b["rms_min_dbfs"])
+        bars_v.append(f'<rect x="{x:.1f}" y="{top_v:.1f}" width="{max(2, bw - 2):.1f}" height="{max(2, bot_v - top_v):.1f}" fill="#2F88FF"><title>{fmt_tc(b["start_s"])}–{fmt_tc(b["end_s"])} RMS {b["rms_min_dbfs"]}..{b["rms_max_dbfs"]} dBFS，均值 {b["rms_mean_dbfs"]}</title></rect>')
+        bars_v.append(f'<rect x="{x:.1f}" y="{ydb(b["rms_mean_dbfs"]) - 2:.1f}" width="{max(2, bw - 2):.1f}" height="4" fill="#00F0FF"/>')
+        if i % 6 == 0:
+            ticks.append(f'<text x="{x:.1f}" y="715" fill="#9CA3AF" font-size="12">{fmt_tc(b["start_s"])}</text>')
+    rows = "\n".join(
+        f"<tr><td>{fmt_tc(b['start_s'])}–{fmt_tc(b['end_s'])}</td><td>{b['cut_count']}</td><td>{b['cut_density_per_min']}</td>"
+        f"<td>{b['rms_min_dbfs']} / {b['rms_mean_dbfs']} / {b['rms_max_dbfs']}</td><td>{b['rms_swing_db']}</td></tr>"
+        for b in bins
+    )
+    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>整片原片切点密度与音量起伏条图</title>
+<style>body{{margin:0;background:#080909;color:#F3F4F6;font:14px/1.6 -apple-system,"PingFang SC",sans-serif}}main{{max-width:1600px;margin:auto;padding:20px 28px}}
+h1{{font-size:22px}}h2{{font-size:17px;color:#CDFF32;border-left:4px solid #CDFF32;padding-left:10px}}
+.mut{{color:#9CA3AF}}table{{border-collapse:collapse;width:100%;font-size:12px}}th,td{{border-bottom:1px solid #2A2E35;padding:5px 8px;text-align:left}}th{{color:#9CA3AF}}</style></head>
+<body><main>
+<h1>整片原片切点密度与音量起伏条图（10s 桶 · 检测代理量）</h1>
+<p class="mut">源片 {pacing['source_duration_s']}s ｜ 1fps 帧差&gt;{CUT_DIFF_THRESHOLD} 硬切 {pacing['hard_cuts_1fps_total']} 次（{pacing['hard_cut_density_per_min']} 次/分）｜ 参考手册 §9.1 人工场景切点 88 次/71 段（阈值 0.18，方法不同，不可直接等同）。</p>
+<svg viewBox="0 0 {w} {h}" width="100%" style="background:#14171C;border:1px solid #2A2E35;border-radius:10px">
+<text x="{left}" y="28" fill="#F3F4F6" font-size="18">上：切点密度（次/分，1fps 帧差代理） ｜ 下：音量起伏（1s RMS dBFS，蓝条 min..max，青线均值）</text>
+<line x1="{left}" y1="300" x2="{w - right}" y2="300" stroke="#2A2E35"/>
+<line x1="{left}" y1="440" x2="{w - right}" y2="440" stroke="#2A2E35"/>
+<text x="10" y="60" fill="#CDFF32" font-size="12">{max_d:.0f}</text>
+<text x="10" y="300" fill="#9CA3AF" font-size="12">0</text>
+<text x="10" y="450" fill="#00F0FF" font-size="12">0dB</text>
+<text x="10" y="680" fill="#9CA3AF" font-size="12">-60dB</text>
+{''.join(bars_d)}
+{''.join(bars_v)}
+{''.join(ticks)}
+</svg>
+<h2>10s 桶数值表</h2>
+<table><thead><tr><th>时码桶</th><th>硬切数</th><th>密度/分</th><th>RMS min / mean / max (dBFS)</th><th>起伏 (dB)</th></tr></thead><tbody>{rows}</tbody></table>
+<p class="mut">限制：1fps 采样与 160x90 缩略帧差受运动/压缩影响；RMS 为 16kHz 单声道窗口统计，非 LUFS；图中不含主观听感或音效识别。</p>
+<p><a href="index.html">← 返回试跑看板</a> ｜ <a href="full_film_charts.png">PNG 条图</a> ｜ <a href="clip_evidence.md">11 切片逐条证据</a></p>
+</main></body></html>"""
+    (pilot / "full_film_charts.html").write_text(html, encoding="utf-8")
+
+
+def build_same_moment_selfcheck(
+    pilot: Path, source: Path, clips: list[dict], evidence: dict
+) -> list[dict]:
+    """同刻并排自检：原片 t 与切片 t-start 同分辨率并排，另附演示同进度对照。"""
+    out_dir = pilot / "selfcheck"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ev_by_idx = {e["index"]: e for e in evidence["clips"]}
+    rows = []
+    size = (640, 360)
+    for c in clips:
+        ev = ev_by_idx[c["index"]]
+        peaks = ev["visual_change_peaks_proxy"]["peaks_top"]
+        rel_t = round(min(c["duration_s"] - 0.2, max(0.2, peaks[0]["rel_t"] if peaks else c["duration_s"] * 0.5)), 3)
+        abs_t = round(c["start_s"] + rel_t, 3)
+        a_src = decode_frame_rgb(source, abs_t, size[0], size[1])
+        a_clip = decode_frame_rgb(pilot / c["path"], rel_t, size[0], size[1])
+        diff = round(float(np.mean(np.abs(a_src.astype(np.float32) - a_clip.astype(np.float32)))), 3)
+        fname = f"selfcheck_{c['index']:02d}_{c['group']}.png"
+        canvas = Image.new("RGB", (size[0] * 2, size[1] + 46), "#080909")
+        canvas.paste(Image.fromarray(a_src, "RGB"), (0, 46))
+        canvas.paste(Image.fromarray(a_clip, "RGB"), (size[0], 46))
+        d = ImageDraw.Draw(canvas)
+        d.rectangle((0, 0, size[0] * 2, 46), fill="#14171C")
+        d.text((12, 14), f"原片同刻 {fmt_tc(abs_t)} · {c['group']}", fill="#CDFF32")
+        d.text((size[0] + 12, 14), f"切片同刻 +{rel_t:.2f}s · 帧差 {diff} (0-255)", fill="#00F0FF")
+        canvas.save(out_dir / fname)
+        rows.append(
+            {
+                "index": c["index"],
+                "group": c["group"],
+                "path": c["path"],
+                "source_t": abs_t,
+                "clip_rel_t": rel_t,
+                "mean_abs_diff_0_255": diff,
+                "image": f"selfcheck/{fname}",
+                "transcript": ev["transcript"]["verbatim_in_window"] or "【原文缺口】",
+            }
+        )
+    cards = "\n".join(
+        f'<figure><img src="{r["image"]}" alt="同刻并排自检 {r["group"]}"><figcaption>{r["index"]:02d} {r["group"]} · 源 {fmt_tc(r["source_t"])} ↔ 切片 +{r["clip_rel_t"]:.2f}s · 均值绝对帧差 {r["mean_abs_diff_0_255"]}（仅编码/时基差，非风格差异）<br>口播原文：{esc(r["transcript"])}</figcaption></figure>'
+        for r in rows
+    )
+    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>同刻并排自检</title>
+<style>body{{margin:0;background:#080909;color:#F3F4F6;font:14px/1.6 -apple-system,"PingFang SC",sans-serif}}main{{max-width:1360px;margin:auto;padding:20px 28px}}
+h1{{font-size:22px}}.mut{{color:#9CA3AF}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(640px,1fr));gap:16px}}
+figure{{margin:0;background:#14171C;border:1px solid #2A2E35;border-radius:10px;padding:10px}}img{{width:100%;display:block;border-radius:6px}}figcaption{{font-size:12px;color:#9CA3AF;padding:8px 2px}}</style></head>
+<body><main><h1>同刻并排自检：原片同刻 vs 切片同刻（11 条）</h1>
+<p class="mut">每对图取同一绝对时码：左为 <code>source_video</code> 在 t，右为对应 2–4s 原声切片在 t-start；同分辨率 640x360。帧差仅反映重编码与 seek 时基误差，不用于评价风格或动作回弹。</p>
+<div class="grid">{cards}</div>
+<p><a href="index.html">← 返回试跑看板</a> ｜ <a href="clip_evidence.md">逐条证据</a></p></main></body></html>"""
+    (pilot / "same_moment_selfcheck.html").write_text(html, encoding="utf-8")
+    (pilot / "selfcheck" / "selfcheck.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return rows
+
+
+def write_provenance(
+    pilot: Path,
+    clips: list[dict],
+    evidence: dict,
+    listen_points: list[dict],
+    shot_index: list[dict],
+    sfx_map: list[dict],
+) -> dict:
+    """原始镜头 ↔ 11 切片 ↔ 8 试听音效来源映射页。"""
+    ev_by_idx = {e["index"]: e for e in evidence["clips"]}
+    clip_rows = []
+    for c in clips:
+        ev = ev_by_idx[c["index"]]
+        shots = "；".join(f"{s['range']} {s['chapter']}（{s['mode']}）" for s in ev["matched_original_shots"]) or "无匹配"
+        listen_hits = [
+            lp["index"] for lp in listen_points
+            if overlap_s(c["start_s"], c["start_s"] + c["duration_s"], lp["time_s"], lp["time_s"] + lp["duration_s"]) > 0
+        ]
+        clip_rows.append(
+            {
+                "index": c["index"],
+                "group": c["group"],
+                "clip": c["path"],
+                "source_timecode": c["source_timecode"],
+                "start_s": c["start_s"],
+                "end_s": round(c["start_s"] + c["duration_s"], 3),
+                "original_shots": ev["matched_original_shots"],
+                "visual_action_semantic": ev["visual_action_semantic"],
+                "transcript_source": TRANSCRIPT_MD + " §1.2",
+                "transcript": ev["transcript"]["verbatim_in_window"],
+                "overlapping_listen_indices": listen_hits,
+            }
+        )
+    listen_rows = []
+    for lp in listen_points:
+        hits = [
+            c["index"] for c in clips
+            if overlap_s(c["start_s"], c["start_s"] + c["duration_s"], lp["time_s"], lp["time_s"] + lp["duration_s"]) > 0
+        ]
+        listen_rows.append(
+            {
+                "index": lp["index"],
+                "alias": lp["label"],
+                "time_s": lp["time_s"],
+                "end_s": round(lp["time_s"] + lp["duration_s"], 3),
+                "group": lp["group"],
+                "file": lp["sfx_ref"],
+                "origin": "source_video 原声混音摘录（非新生成音效/音乐）",
+                "factual_note": LISTEN_FACTUAL.get(lp["index"], "原片混合音轨窗口"),
+                "overlapping_clips": hits,
+                "category_by_measurement": lp["category_by_measurement"],
+                "mean_volume_db": lp["volumedetect"]["mean_volume_db"],
+                "max_volume_db": lp["volumedetect"]["max_volume_db"],
+            }
+        )
+    data = {
+        "source_video_basename": evidence["source_video_basename"],
+        "references": [TRANSCRIPT_MD, MANUAL_MD],
+        "clips": clip_rows,
+        "listen_points": listen_rows,
+        "sfx_semantic_map_from_manual": sfx_map,
+        "proxy_vs_semantics": evidence["proxy_vs_semantics"],
+    }
+    (pilot / "clip_provenance.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    c_html = "\n".join(
+        f"<tr><td>{r['index']:02d} {esc(r['group'])}</td><td class='mono'>{fmt_tc(r['start_s'])}–{fmt_tc(r['end_s'])}<br>{esc(r['source_timecode'])}</td>"
+        f"<td class='mono'>{esc(r['clip'])}</td><td>{esc('；'.join(f'{s['range']} {s['chapter']} ({s['mode']})' for s in r['original_shots']) or '无匹配')}</td>"
+        f"<td>{esc(r['visual_action_semantic'])}</td><td>{esc(r['transcript'] or '【原文缺口】')}</td><td>{','.join(map(str, r['overlapping_listen_indices'])) or '无'}</td></tr>"
+        for r in clip_rows
+    )
+    l_html = "\n".join(
+        f"<tr><td>{r['index']}</td><td class='mono'>{fmt_tc(r['time_s'])}–{fmt_tc(r['end_s'])}</td><td>{esc(r['alias'])}（旧索引别名）</td>"
+        f"<td>{esc(r['factual_note'])}</td><td class='mono'>{esc(r['file'])}</td><td>{','.join(map(str, r['overlapping_clips'])) or '不与切片直接重叠'}</td>"
+        f"<td>{esc(r['category_by_measurement'])} ｜ {r['mean_volume_db']}/{r['max_volume_db']} dB</td>"
+        f"<td><audio controls preload='none' src='{r['file']}'></audio></td></tr>"
+        for r in listen_rows
+    )
+    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>原始镜头 / 切片 / 听点来源映射</title>
+<style>body{{margin:0;background:#080909;color:#F3F4F6;font:14px/1.6 -apple-system,"PingFang SC",sans-serif}}main{{max-width:1600px;margin:auto;padding:20px 28px}}
+h1{{font-size:22px}}h2{{font-size:17px;color:#CDFF32;border-left:4px solid #CDFF32;padding-left:10px}}.mut{{color:#9CA3AF}}.mono{{font-family:ui-monospace,Menlo,monospace;font-size:12px}}
+table{{width:100%;border-collapse:collapse;font-size:12px}}th,td{{border-bottom:1px solid #2A2E35;padding:7px 8px;text-align:left;vertical-align:top}}th{{color:#9CA3AF}}</style></head>
+<body><main><h1>原始镜头 ↔ 11 切片 ↔ 8 试听音效来源</h1>
+<p class="mut">来源视频 <code>{esc(evidence['source_video_basename'])}</code>；逐字原文来自 <code>{TRANSCRIPT_MD}</code> §1.2；镜头索引来自 <code>{MANUAL_MD}</code> §10。切片与听点均直接截自原片混合音轨，无新生成音效或音乐。</p>
+<h2>1. 原始镜头与切片映射</h2>
+<table><thead><tr><th>#/组</th><th>来源时码</th><th>切片文件</th><th>原始镜头（参考手册 §10）</th><th>画面动作语义</th><th>口播原文（同片逐字稿）</th><th>重叠听点</th></tr></thead><tbody>{c_html}</tbody></table>
+<h2>2. 试听音效来源与旧别名勘误</h2>
+<p class="mut">旧文件名中的「起音/空拍/音效」等词仅为索引别名；事实来源以「原片混合音轨窗口」与实测分类为准，未做声源分离。</p>
+<table><thead><tr><th>#</th><th>原片窗口</th><th>旧别名</th><th>事实来源口径</th><th>本地文件</th><th>重叠切片</th><th>实测分类与音量</th><th>试听</th></tr></thead><tbody>{l_html}</tbody></table>
+<h2>3. 检测代理量 vs 语义</h2>
+<ul>{''.join(f'<li>{k}：{esc(v)}</li>' for k, vals in evidence['proxy_vs_semantics'].items() for v in vals)}</ul>
+<p><a href="index.html">← 返回试跑看板</a> ｜ <a href="clip_provenance.json">JSON</a> ｜ <a href="same_moment_selfcheck.html">同刻并排自检</a></p>
+</main></body></html>"""
+    (pilot / "clip_provenance.html").write_text(html, encoding="utf-8")
+    return data
 
 
 def ensure_dirs(pilot: Path) -> dict[str, Path]:
@@ -711,6 +1505,8 @@ def build_pacing_and_sfx(
             "subtitle_hard_cut_note": "字幕硬切以画面秒级硬切密度与审计 G 组时码近似，非人工逐帧字幕标注",
         },
         "hard_cuts_1fps_total": len(hard_cuts),
+        "hard_cut_times_1fps": [round(float(c), 3) for c in hard_cuts],
+        "frame_diff_1fps": [round(float(v), 3) for v in diffs],
         "hard_cut_density_per_min": round(len(hard_cuts) / (total_dur / 60.0), 2),
         "mean_1fps_diff": round(float(np.mean(diffs)), 3),
         "p90_1fps_diff": round(float(np.percentile(diffs, 90)), 3),
@@ -764,6 +1560,8 @@ def write_measurements(
             "章节空拍来自 silencedetect(-38dB, 0.35s)，不能区分静音与极轻声底噪。",
             "字幕硬切以秒级画面硬切密度近似，未逐帧人工标注字幕出现时刻。",
             "未进行主观听感评分；sfx_refs 仅为原声听点索引，不是新生成音效或音乐。",
+            "10fps/320x180 帧差峰与 10ms RMS 上升沿均为检测代理量，不证明弹性回弹、动作音效或人声/音效分类；原片混合音轨未做声源分离。",
+            "逐句口播原文仅来自已批准同片逐字稿的明确时间码；句内逐字边界与无字幕窗口如实留缺口，不做文字猜测。",
         ],
     }
     (pilot / "measurements.json").write_text(
@@ -895,6 +1693,8 @@ def write_pacing_palette(pilot: Path, pacing: dict) -> None:
         "",
         "- `volumedetect` 为窗口整段统计；16kHz RMS 与 0.1s 跳变仅作相对比较，非 LUFS。",
         "- 未做主观听感评分；空拍检测不能区分完全静音与低电平底噪。",
+        "- 听点表中的「开场高能起音 / 章节空拍停顿 / 逐轨扫描收束」等仅为旧索引别名，事实来源见 [clip_provenance.html](clip_provenance.html) 的「原片混合音轨窗口」口径；不冒称测得动作音效。",
+        "- 参考手册 §9.1 人工场景切点 88 次/71 段与本页 1fps 帧差代理 202 次方法不同，不可直接等同；整片 10s 桶条图见 [full_film_charts.html](full_film_charts.html)。",
     ]
     (pilot / "pacing_sound_palette.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -1145,6 +1945,7 @@ def build_index(
     comparisons: list[dict],
     pacing: dict,
     demo_info: dict,
+    evidence: dict | None = None,
 ) -> None:
     demo_probe = stream_summary(pilot / "demo_4x3.mp4")
     clip_map = []
@@ -1211,6 +2012,36 @@ def build_index(
     blank_html = "、".join(
         f"{fmt_tc(b['start_s'])}（{b['duration_s']:.2f}s）" for b in pacing["blank_beats_ge_0p8s"]
     )
+    extra_html = ""
+    if evidence:
+        ev_rows = []
+        for e in evidence["clips"]:
+            tr = e["transcript"]
+            vp = e["visual_change_peaks_proxy"]
+            dd = e["duration_and_dwell"]
+            peaks = "、".join(f"+{p['rel_t']:.2f}s({p['diff']})" for p in vp["peaks_top"][:3]) or "无"
+            onsets = "、".join(f"+{o['rel_t']:.2f}s/第{o['frame_30fps']}帧" for o in e["audio_onset_candidates_proxy"][:3]) or "无"
+            ev_rows.append(
+                f"<tr><td>{e['index']:02d} {esc(e['group'])}</td><td class='mono'>{fmt_tc(e['start_s'])}–{fmt_tc(e['end_s'])}</td>"
+                f"<td>{esc(tr['verbatim_in_window'] or '【原文缺口】' + str(tr['gap_or_caveat']))}</td>"
+                f"<td>{esc(e['visual_action_semantic'])}</td><td class='mono'>{peaks}</td><td class='mono'>{onsets}</td>"
+                f"<td>{dd['clip_duration_s']:.2f}s / 低变化停留 {dd['longest_low_change_dwell_s']:.2f}s</td></tr>"
+            )
+        extra_html = f"""
+<h2>7. 逐条证据 · 整片条图 · 来源与同刻自检</h2>
+<div class="card">
+<div class="controls">
+<a href="clip_evidence.md"><button>11 切片逐条证据 (MD)</button></a>
+<a href="clip_evidence.json"><button>逐条证据 JSON</button></a>
+<a href="full_film_charts.html"><button>整片切点密度与音量起伏条图</button></a>
+<a href="clip_provenance.html"><button>原始镜头/切片/听点来源</button></a>
+<a href="same_moment_selfcheck.html"><button>同刻并排自检</button></a>
+</div>
+<p class="mut">口播原文只取自 <code>{esc(TRANSCRIPT_MD)}</code> §1.2 同片逐字稿，按来源时码重叠提取，句内边界未标定或章节卡无字幕时如实留缺口；帧差峰与 RMS 起音候选均为检测代理量，未做声源分离，<strong>不冒称测得回弹或音效</strong>。</p>
+<img src="full_film_charts.png" alt="整片原片切点密度与音量起伏条图" style="margin:12px 0">
+<table><thead><tr><th>#/组</th><th>来源时码</th><th>口播原文（同片逐字稿）</th><th>画面动作语义</th><th>帧差变化点代理</th><th>音频起音帧代理</th><th>时长/停留</th></tr></thead><tbody>{''.join(ev_rows)}</tbody></table>
+</div>
+"""
     html = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1340,7 +2171,8 @@ figure{{margin:0}} figcaption{{font-size:12px;color:var(--mut);padding:6px 2px}}
 <table><thead><tr><th>#</th><th>时码</th><th>组</th><th>听点</th><th>实测分类</th><th>mean / max</th><th>本地原声听点</th></tr></thead><tbody>{listen_html}</tbody></table>
 </div>
 
-<h2>7. 实测限制</h2>
+{extra_html}
+<h2>8. 实测限制</h2>
 <div class="card check">
 <ul>
 <li><code>volumedetect</code> 为整段统计；切点帧差取 160x90 缩略帧均值绝对差，受运动与压缩影响；声压用 16kHz 单声道 RMS，非 LUFS。</li>
@@ -1436,23 +2268,37 @@ def main() -> None:
     ep = load_episode(pilot)
     t0 = time.time()
 
-    print("[1/7] cutting 11 original-audio clips ...", flush=True)
+    print("[1/10] loading approved same-video transcript / shot index records ...", flush=True)
+    sentences, chapter_cards, shot_index, sfx_map, ref_gaps = load_reference_records(kit)
+    print(f"       sentences={len(sentences)} chapter_cards={len(chapter_cards)} shots={len(shot_index)} sfx_claims={len(sfx_map)} gaps={len(ref_gaps)}", flush=True)
+    print("[2/10] cutting 11 original-audio clips ...", flush=True)
     clips, clips_json = build_clips(kit, pilot, source, audit, dirs)
-    print("[2/7] audio decode + pace / silence / cutpoint measurements ...", flush=True)
+    print("[3/10] audio decode + pace / silence / cutpoint measurements ...", flush=True)
     audio = decode_audio_mono(source)
     cutpoints = build_cutpoint_measurements(source, audio, clips)
     pacing = build_pacing_and_sfx(kit, pilot, source, audit, dirs, audio, clips)
-    print("[3/7] measurements.json / measurements.md / pacing_sound_palette.md ...", flush=True)
+    print("[4/10] measurements.json / measurements.md / pacing_sound_palette.md ...", flush=True)
     write_measurements(pilot, source, clips, cutpoints, pacing)
     write_pacing_palette(pilot, pacing)
-    print("[4/7] 3x3 contact sheet ...", flush=True)
+    print("[5/10] 11 clips evidence: transcript / visual change / onset / dwell / alignment ...", flush=True)
+    evidence = build_clip_evidence(pilot, clips, source, sentences, chapter_cards, shot_index, sfx_map, ref_gaps)
+    write_clip_evidence(pilot, evidence)
+    print("[6/10] full-film cut density & loudness swing bar charts ...", flush=True)
+    bins = build_full_film_bins(pacing["frame_diff_1fps"], audio, pacing["source_duration_s"], pacing["hard_cut_times_1fps"])
+    sys.path.insert(0, str(kit))
+    from neon_geek_kit import load_font
+    render_full_film_chart_png(pilot, bins, font_loader=load_font)
+    write_full_film_charts_html(pilot, pacing, bins)
+    print("[7/10] 3x3 contact sheet ...", flush=True)
     build_contact_sheet(kit, pilot, source, clips)
-    print("[5/7] 3 same-frame positive / simulated-negative comparisons ...", flush=True)
+    print("[8/10] 3 same-frame positive / simulated-negative comparisons ...", flush=True)
     comparisons = build_comparisons(kit, pilot, source, clips)
-    print("[6/7] rendering 4:3 original demo via kit ...", flush=True)
+    print("[9/10] rendering 4:3 original demo via kit + same-moment selfcheck ...", flush=True)
     demo_info = build_demo(kit, pilot, ep, dirs)
-    print("[7/7] index.html ...", flush=True)
-    build_index(pilot, source, ep, clips_json, clips, comparisons, pacing, demo_info)
+    build_same_moment_selfcheck(pilot, source, clips, evidence)
+    write_provenance(pilot, clips, evidence, pacing["listen_points"], shot_index, sfx_map)
+    print("[10/10] index.html ...", flush=True)
+    build_index(pilot, source, ep, clips_json, clips, comparisons, pacing, demo_info, evidence)
     print(f"done in {time.time() - t0:.1f}s -> {pilot}", flush=True)
 
 
